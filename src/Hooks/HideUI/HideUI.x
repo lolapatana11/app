@@ -11,34 +11,64 @@
 
 %end
 
-// MARK: - Hide Blue verified checkmark
+// MARK: - Blue verified checkmark visibility and own-profile badge
 
-// The author-row badge (SimpleBadgeable.init(statusViewModel:)) builds from the
-// merged verified flag plus identityType and ignores isBlueVerified, so both
-// getters must be silenced; brand/government badges survive via identityType.
-// TFNTwitterUser and TFNTwitterCanonicalUser forward here and need no hooks.
+// Resolve the active account at runtime. The synthetic badge is deliberately
+// limited to the signed-in account; other users retain their server-provided
+// verification state.
+static long long BHTCurrentAccountUserID(void) {
+    Class hostClass = objc_getClass("T1HostViewController");
+    if (!hostClass) return 0;
+    id host = ((id (*)(id, SEL))objc_msgSend)((id)hostClass,
+                                             @selector(sharedHostViewController));
+    if (![host respondsToSelector:@selector(currentAccount)]) return 0;
+    id account = ((id (*)(id, SEL))objc_msgSend)(host, @selector(currentAccount));
+    if (![account respondsToSelector:@selector(userID)]) return 0;
+    return ((long long (*)(id, SEL))objc_msgSend)(account, @selector(userID));
+}
+
+static long long BHTUserIDFromObject(id object) {
+    if (!object) return 0;
+    if ([object respondsToSelector:@selector(userID)]) {
+        return ((long long (*)(id, SEL))objc_msgSend)(object, @selector(userID));
+    }
+    return 0;
+}
+
+static BOOL BHTIsOwnAccountUser(id user) {
+    long long currentID = BHTCurrentAccountUserID();
+    long long candidateID = BHTUserIDFromObject(user);
+    return currentID != 0 && candidateID != 0 && currentID == candidateID;
+}
+
+static BOOL BHTShouldShowOwnBlueBadge(id user) {
+    return [BHTSettings boolForKey:@"show_own_blue_verified"] &&
+           BHTIsOwnAccountUser(user);
+}
 
 %hook TFSTwitterUser
 
 - (id)isBlueVerified {
+    if (BHTShouldShowOwnBlueBadge(self)) return @YES;
     return [BHTSettings boolForKey:@"hide_blue_verified"] ? nil : %orig;
 }
 
 - (BOOL)verified {
+    if (BHTShouldShowOwnBlueBadge(self)) return YES;
     return [BHTSettings boolForKey:@"hide_blue_verified"] ? NO : %orig;
 }
 
 %end
 
-// Reaches into the wrapped user's storage directly instead of through its
-// getter.
 %hook TFSTwitterUserSource
 
 - (id)isBlueVerified {
+    if (BHTShouldShowOwnBlueBadge(self)) return @YES;
     return [BHTSettings boolForKey:@"hide_blue_verified"] ? nil : %orig;
 }
 
 - (BOOL)verified {
+    if (BHTShouldShowOwnBlueBadge(self)) return YES;
     return [BHTSettings boolForKey:@"hide_blue_verified"] ? NO : %orig;
 }
 
@@ -47,29 +77,69 @@
 %hook TFSTwitterTypeaheadUser
 
 - (id)isBlueVerified {
+    if (BHTShouldShowOwnBlueBadge(self)) return @YES;
     return [BHTSettings boolForKey:@"hide_blue_verified"] ? nil : %orig;
 }
 
 - (BOOL)verified {
+    if (BHTShouldShowOwnBlueBadge(self)) return YES;
     return [BHTSettings boolForKey:@"hide_blue_verified"] ? NO : %orig;
 }
 
 %end
 
-// Status view models cache these flags at init, beyond the user model hooks;
-// the author row badge reads isFromUserVerified, and other view models forward
-// here.
+// Status view models cache author verification separately from user models.
+// Resolve the represented author dynamically so this only affects own posts.
+
+static long long BHTStatusAuthorID(id adapter) {
+    id fromUser = nil;
+    SEL fromUserSelector = @selector(fromUser);
+
+    if ([adapter respondsToSelector:fromUserSelector]) {
+        fromUser = ((id (*)(id, SEL))objc_msgSend)(
+            adapter, fromUserSelector
+        );
+    }
+
+    long long authorID = BHTUserIDFromObject(fromUser);
+
+    if (authorID == 0) {
+        SEL representedSelector = @selector(representedFromUserID);
+
+        if ([adapter respondsToSelector:representedSelector]) {
+            authorID = ((long long (*)(id, SEL))objc_msgSend)(
+                adapter, representedSelector
+            );
+        }
+    }
+
+    return authorID;
+}
+
 %hook T1TwitterCoreStatusViewModelAdapter
 
 - (BOOL)isFromUserBlueVerified {
+    if ([BHTSettings boolForKey:@"show_own_blue_verified"] &&
+        BHTStatusAuthorID((id)self) != 0 &&
+        BHTStatusAuthorID((id)self) == BHTCurrentAccountUserID()) {
+        return YES;
+    }
+
     return [BHTSettings boolForKey:@"hide_blue_verified"] ? NO : %orig;
 }
 
 - (BOOL)isFromUserVerified {
+    if ([BHTSettings boolForKey:@"show_own_blue_verified"] &&
+        BHTStatusAuthorID((id)self) != 0 &&
+        BHTStatusAuthorID((id)self) == BHTCurrentAccountUserID()) {
+        return YES;
+    }
+
     return [BHTSettings boolForKey:@"hide_blue_verified"] ? NO : %orig;
 }
 
 %end
+
 
 // MARK: - No search history
 
