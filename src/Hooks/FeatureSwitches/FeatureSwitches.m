@@ -208,8 +208,7 @@ BHTFeatureSwitchRule* BHTVerticalBarSwitches(NSArray<NSString*>* keys, id value)
 }
 
 static BOOL BHTVerticalTabRailActive(void) {
-    return [BHTSettings boolForKey:@"vertical_tab_rail"] && NFBLiquidGlassEnabled() &&
-           [BHTManager deviceHasVerticalBar];
+    return [BHTSettings boolForKey:@"vertical_tab_rail"] && NFBLiquidGlassEnabled();
 }
 
 #pragma mark - Evaluation
