@@ -41,11 +41,11 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSMutableDictionary* all = [[d dictionaryForKey:kPostTargets] mutableCopy]
         ?: [NSMutableDictionary dictionary];
-    all[[@(statusID) stringValue]] = @{
+    [all setObject:@{
         @"likes" : @(likes), @"retweets" : @(retweets),
         @"baseLikes" : @(baseLikes), @"baseRetweets" : @(baseRetweets),
         @"start" : @([[NSDate date] timeIntervalSince1970])
-    };
+    } forKey:[@(statusID) stringValue]];
     [d setObject:all forKey:kPostTargets];
 }
 
@@ -54,13 +54,16 @@ static NSString* const kPostTargets = @"visual_post_targets";
                            realCount:(long long)realCount {
     NSDictionary* all = [[NSUserDefaults standardUserDefaults]
         dictionaryForKey:kPostTargets];
-    NSDictionary* e = all[[@(statusID) stringValue]];
+    NSDictionary* e = [all objectForKey:[@(statusID) stringValue]];
     if (![e isKindOfClass:[NSDictionary class]]) return -1;
-    long long target = [e[kind] longLongValue];
+    NSNumber* targetNumber = [e objectForKey:kind];
+    long long target = [targetNumber longLongValue];
     if (target <= 0) return -1;
     NSString* baseKey = [kind isEqualToString:@"likes"] ? @"baseLikes" : @"baseRetweets";
-    long long base = [e[baseKey] longLongValue];
-    double elapsed = [[NSDate date] timeIntervalSince1970] - [e[@"start"] doubleValue];
+    NSNumber* baseNumber = [e objectForKey:baseKey];
+    long long base = [baseNumber longLongValue];
+    NSNumber* startNumber = [e objectForKey:@"start"];
+    double elapsed = [[NSDate date] timeIntervalSince1970] - [startNumber doubleValue];
     double t = elapsed / 86400.0; // objetivo alcanzado a las 24 horas
     long long shown = base + (long long)llround((target - base) * [self growthCurve:t]);
     return MAX(shown, realCount);
@@ -68,7 +71,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
 
 + (NSString*)formattedCount:(long long)count {
     NSNumberFormatter* f = [[NSNumberFormatter alloc] init];
-    f.numberStyle = NSNumberFormatterDecimalStyle;
+    [f setNumberStyle:NSNumberFormatterDecimalStyle];
     return [f stringFromNumber:@(count)] ?: [@(count) stringValue];
 }
 
@@ -90,19 +93,20 @@ static NSString* const kPostTargets = @"visual_post_targets";
     if (!status && !aspect) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow* win = nil;
-        for (UIScene* s in [UIApplication sharedApplication].connectedScenes) {
+        NSSet* scenes = [[UIApplication sharedApplication] connectedScenes];
+        for (UIScene* s in scenes) {
             if ([s isKindOfClass:[UIWindowScene class]]) {
                 for (UIWindow* w in [(UIWindowScene*)s windows])
-                    if (w.isKeyWindow) win = w;
+                    if ([w isKeyWindow]) win = w;
             }
         }
         if (!win || [win viewWithTag:0xD00]) return;
 
         CGFloat railW = 72;
         UIView* rail = [[UIView alloc] init];
-        rail.tag = 0xD00;
-        rail.backgroundColor = [UIColor blackColor];
-        rail.translatesAutoresizingMaskIntoConstraints = NO;
+        [rail setTag:0xD00];
+        [rail setBackgroundColor:[UIColor blackColor]];
+        [rail setTranslatesAutoresizingMaskIntoConstraints:NO];
         [win addSubview:rail];
         [NSLayoutConstraint activateConstraints:@[
             [rail.topAnchor constraintEqualToAnchor:win.topAnchor],
@@ -112,10 +116,10 @@ static NSString* const kPostTargets = @"visual_post_targets";
         ]];
 
         UIStackView* stack = [[UIStackView alloc] init];
-        stack.axis = UILayoutConstraintAxisVertical;
-        stack.alignment = UIStackViewAlignmentCenter;
-        stack.spacing = 16; // separación clara entre foto/atrás/+
-        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        [stack setAxis:UILayoutConstraintAxisVertical];
+        [stack setAlignment:UIStackViewAlignmentCenter];
+        [stack setSpacing:16]; // separación clara entre foto/atrás/+
+        [stack setTranslatesAutoresizingMaskIntoConstraints:NO];
         [rail addSubview:stack];
         [NSLayoutConstraint activateConstraints:@[
             [stack.topAnchor constraintEqualToAnchor:rail.safeAreaLayoutGuide.topAnchor
@@ -126,34 +130,35 @@ static NSString* const kPostTargets = @"visual_post_targets";
 
         if (status) {
             UILabel* clock = [[UILabel alloc] init];
-            clock.textColor = [UIColor whiteColor];
-            clock.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-            clock.tag = 0xD01;
+            [clock setTextColor:[UIColor whiteColor]];
+            [clock setFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]];
+            [clock setTag:0xD01];
             [stack addArrangedSubview:clock];
 
             UILabel* battery = [[UILabel alloc] init];
-            battery.textColor = [UIColor whiteColor];
-            battery.font = [UIFont systemFontOfSize:11];
-            battery.tag = 0xD02;
+            [battery setTextColor:[UIColor whiteColor]];
+            [battery setFont:[UIFont systemFontOfSize:11]];
+            [battery setTag:0xD02];
             [stack addArrangedSubview:battery];
 
-            [UIDevice currentDevice].batteryMonitoringEnabled = YES;
+            [[UIDevice currentDevice] setBatteryMonitoringEnabled:YES];
             // Refresco cada 30 s con hora y batería REALES del iPhone.
             [NSTimer scheduledTimerWithTimeInterval:30 repeats:YES
                 block:^(NSTimer* t) {
                     NSDateFormatter* df = [[NSDateFormatter alloc] init];
-                    df.dateFormat = @"HH:mm";
-                    clock.text = [df stringFromDate:[NSDate date]];
-                    float lvl = [UIDevice currentDevice].batteryLevel;
-                    battery.text = lvl >= 0
+                    [df setDateFormat:@"HH:mm"];
+                    [clock setText:[df stringFromDate:[NSDate date]]];
+                    float lvl = [[UIDevice currentDevice] batteryLevel];
+                    NSString* batteryText = lvl >= 0
                         ? [NSString stringWithFormat:@"%d%% 􀙇",
                               (int)lroundf(lvl * 100)]
                         : @"􀙇";
+                    [battery setText:batteryText];
                 }];
             // Primer pintado inmediato
             NSDateFormatter* df = [[NSDateFormatter alloc] init];
-            df.dateFormat = @"HH:mm";
-            clock.text = [df stringFromDate:[NSDate date]];
+            [df setDateFormat:@"HH:mm"];
+            [clock setText:[df stringFromDate:[NSDate date]]];
         }
         // Foto de perfil, botón atrás y botón + los dibuja X en su barra
         // vertical (v2); aquí solo se reserva el hueco con spacing para que

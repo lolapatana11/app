@@ -3,6 +3,7 @@
 #import "../../Core/BHTSettings.h"
 #import "../../Core/BHTBundle.h"
 #import <objc/runtime.h>
+#import "../../Headers/T1Headers.h"
 
 static long long nfbLastStatusID = 0;
 static long long nfbLastLikes = 0;
@@ -10,12 +11,13 @@ static long long nfbLastRetweets = 0;
 
 static UIViewController* NFBTopVC(void) {
     UIWindow* win = nil;
-    for (UIScene* s in [UIApplication sharedApplication].connectedScenes)
+    NSSet* scenes = [[UIApplication sharedApplication] connectedScenes];
+    for (UIScene* s in scenes)
         if ([s isKindOfClass:[UIWindowScene class]])
             for (UIWindow* w in [(UIWindowScene*)s windows])
-                if (w.isKeyWindow) win = w;
-    UIViewController* vc = win.rootViewController;
-    while (vc.presentedViewController) vc = vc.presentedViewController;
+                if ([w isKeyWindow]) win = w;
+    UIViewController* vc = [win rootViewController];
+    while ([vc presentedViewController]) vc = [vc presentedViewController];
     return vc;
 }
 
@@ -25,17 +27,19 @@ static void NFBPromptTwoNumbers(NSString* title, void (^done)(long long, long lo
         message:@"Solo visual, solo para ti. Llegará a ese número en 24 horas."
         preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
-        tf.placeholder = @"Me gusta objetivo (ej. 8300)";
-        tf.keyboardType = UIKeyboardTypeNumberPad;
+        [tf setPlaceholder:@"Me gusta objetivo (ej. 8300)"];
+        [tf setKeyboardType:UIKeyboardTypeNumberPad];
     }];
     [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
-        tf.placeholder = @"RT objetivo (ej. 1200)";
-        tf.keyboardType = UIKeyboardTypeNumberPad;
+        [tf setPlaceholder:@"RT objetivo (ej. 1200)"];
+        [tf setKeyboardType:UIKeyboardTypeNumberPad];
     }];
     [a addAction:[UIAlertAction actionWithTitle:@"Guardar"
         style:UIAlertActionStyleDefault handler:^(UIAlertAction* _) {
-            done([a.textFields[0].text longLongValue],
-                 [a.textFields[1].text longLongValue]);
+            UITextField* likesField = [[a textFields] objectAtIndex:0];
+            UITextField* rtsField = [[a textFields] objectAtIndex:1];
+            done([[likesField text] longLongValue],
+                 [[rtsField text] longLongValue]);
         }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancelar"
         style:UIAlertActionStyleCancel handler:nil]];
@@ -51,23 +55,24 @@ static void NFBPromptTwoNumbers(NSString* title, void (^done)(long long, long lo
     id original = %orig;
     if (![BHTSettings boolForKey:@"visual_followers_enabled"]) return original;
     NSString* lab = [label isKindOfClass:[NSString class]] ? label : @"";
-    NSString* low = lab.lowercaseString;
+    NSString* low = [lab lowercaseString];
     BOOL isFollowers = [low containsString:@"follower"] ||
                        [low containsString:@"seguidor"];
     if (!isFollowers || ![original isKindOfClass:[NSAttributedString class]])
         return original;
     long long shown = [NFBVisualTweaks
-        visualFollowersWithRealCount:count.longLongValue];
+        visualFollowersWithRealCount:[count longLongValue]];
     NSString* text = [NFBVisualTweaks formattedCount:shown];
     // Sustituye el primer número del texto por el visual.
     NSRegularExpression* re = [NSRegularExpression
         regularExpressionWithPattern:@"[0-9][0-9.,KMBkmb]*" options:0 error:nil];
     NSString* s = [(NSAttributedString*)original string];
     NSTextCheckingResult* m = [re firstMatchInString:s options:0
-        range:NSMakeRange(0, s.length)];
+        range:NSMakeRange(0, [s length])];
     if (!m) return original;
     NSMutableAttributedString* out = [original mutableCopy];
-    [out replaceCharactersInRange:m.range withString:text];
+    NSRange matchRange = [m range];
+    [out replaceCharactersInRange:matchRange withString:text];
     return [out copy];
 }
 %end
@@ -76,8 +81,10 @@ static void NFBPromptTwoNumbers(NSString* title, void (^done)(long long, long lo
 %hook TFNTwitterStatus
 - (long long)retweetCount {
     long long real = %orig;
-    if ([self respondsToSelector:@selector(statusID)])
-        nfbLastStatusID = [(id)self statusID];
+    if ([self respondsToSelector:@selector(statusID)]) {
+        TFNTwitterStatus* status = (TFNTwitterStatus*)self;
+        nfbLastStatusID = (long long)[status statusID];
+    }
     nfbLastRetweets = real;
     long long v = [NFBVisualTweaks visualCountForStatusID:nfbLastStatusID
         kind:@"retweets" realCount:real];
@@ -85,8 +92,10 @@ static void NFBPromptTwoNumbers(NSString* title, void (^done)(long long, long lo
 }
 - (long long)favoriteCount {
     long long real = %orig;
-    if ([self respondsToSelector:@selector(statusID)])
-        nfbLastStatusID = [(id)self statusID];
+    if ([self respondsToSelector:@selector(statusID)]) {
+        TFNTwitterStatus* status = (TFNTwitterStatus*)self;
+        nfbLastStatusID = (long long)[status statusID];
+    }
     nfbLastLikes = real;
     long long v = [NFBVisualTweaks visualCountForStatusID:nfbLastStatusID
         kind:@"likes" realCount:real];
@@ -126,7 +135,7 @@ static BOOL nfbInBadge = NO;
     }
     NSString* user = [[NSUserDefaults standardUserDefaults]
         stringForKey:@"visual_verified_username"];
-    if (user.length && text.length &&
+    if ([user length] && [text length] &&
         ([text isEqualToString:[@"@" stringByAppendingString:user]] ||
          [text isEqualToString:user]) &&
         ![text containsString:@"✓"]) {
@@ -144,31 +153,37 @@ static BOOL nfbInBadge = NO;
 - (void)viewDidLayoutSubviews {
     %orig;
     if (![BHTSettings boolForKey:@"duo_aspect_enabled"]) return;
-    if (self.parentViewController) return; // solo raíz
-    CGSize size = self.view.bounds.size;
+    UIViewController* vc = (UIViewController*)self;
+    if ([vc parentViewController]) return; // solo raíz
+    UIView* rootView = [vc view];
+    CGRect rootBounds = [rootView bounds];
+    CGSize size = rootBounds.size;
     if (size.width <= 0) return;
     CGFloat wantedHeight = size.width * 1.42;
     CGFloat inset = MAX(0, (size.height - wantedHeight) / 2.0);
-    UIEdgeInsets cur = self.additionalSafeAreaInsets;
+    UIEdgeInsets cur = [vc additionalSafeAreaInsets];
     if (fabs(cur.top - inset) > 1) {
         cur.top = inset;
         cur.bottom = inset;
-        self.additionalSafeAreaInsets = cur;
+        [vc setAdditionalSafeAreaInsets:cur];
     }
     // Franjas negras pintadas encima de las zonas reservadas.
-    for (NSNumber* tag in @[@0xD10, @0xD11]) {
-        UIView* bar = [self.view viewWithTag:tag.integerValue];
+    NSArray* tags = @[@0xD10, @0xD11];
+    for (NSNumber* tagNumber in tags) {
+        NSInteger tag = [tagNumber integerValue];
+        UIView* bar = [rootView viewWithTag:tag];
         if (!bar) {
             bar = [[UIView alloc] init];
-            bar.tag = tag.integerValue;
-            bar.backgroundColor = [UIColor blackColor];
-            bar.userInteractionEnabled = NO;
-            [self.view addSubview:bar];
+            [bar setTag:tag];
+            [bar setBackgroundColor:[UIColor blackColor]];
+            [bar setUserInteractionEnabled:NO];
+            [rootView addSubview:bar];
         }
-        bar.frame = tag.integerValue == 0xD10
+        CGRect barFrame = tag == 0xD10
             ? CGRectMake(0, 0, size.width, inset)
             : CGRectMake(0, size.height - inset, size.width, inset);
-        [self.view bringSubviewToFront:bar];
+        [bar setFrame:barFrame];
+        [rootView bringSubviewToFront:bar];
     }
 }
 - (void)viewDidAppear:(BOOL)animated {
@@ -186,26 +201,29 @@ static BOOL nfbInBadge = NO;
         message:@"Solo visual. Subirán poco a poco durante el día."
         preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
-        tf.placeholder = @"Número base (vacío = los reales)";
-        tf.keyboardType = UIKeyboardTypeNumberPad;
+        [tf setPlaceholder:@"Número base (vacío = los reales)"];
+        [tf setKeyboardType:UIKeyboardTypeNumberPad];
     }];
     [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
-        tf.placeholder = @"Subida al día (ej. 1600)";
-        tf.keyboardType = UIKeyboardTypeNumberPad;
+        [tf setPlaceholder:@"Subida al día (ej. 1600)"];
+        [tf setKeyboardType:UIKeyboardTypeNumberPad];
     }];
     [a addAction:[UIAlertAction actionWithTitle:@"Guardar"
         style:UIAlertActionStyleDefault handler:^(UIAlertAction* _) {
             NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
-            [d setInteger:[a.textFields[0].text longLongValue]
+            UITextField* baseField = [[a textFields] objectAtIndex:0];
+            UITextField* perDayField = [[a textFields] objectAtIndex:1];
+            [d setInteger:[[baseField text] longLongValue]
                    forKey:@"visual_followers_base"];
-            [d setInteger:[a.textFields[1].text longLongValue]
+            [d setInteger:[[perDayField text] longLongValue]
                    forKey:@"visual_followers_per_day"];
             [d setObject:[NSDate date] forKey:@"visual_followers_start"];
             [d setBool:YES forKey:@"visual_followers_enabled"];
         }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancelar"
         style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
+    UIViewController* vc = (UIViewController*)self;
+    [vc presentViewController:a animated:YES completion:nil];
 }
 %new
 - (void)showVisualVerifiedPrompt:(id)sender {
@@ -214,20 +232,22 @@ static BOOL nfbInBadge = NO;
         message:@"Tu @ sin la arroba. Solo verás la insignia tú."
         preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
-        tf.placeholder = @"usuario";
-        tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        [tf setPlaceholder:@"usuario"];
+        [tf setAutocapitalizationType:UITextAutocapitalizationTypeNone];
     }];
     [a addAction:[UIAlertAction actionWithTitle:@"Guardar"
         style:UIAlertActionStyleDefault handler:^(UIAlertAction* _) {
             NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
-            NSString* u = [a.textFields[0].text
+            UITextField* userField = [[a textFields] objectAtIndex:0];
+            NSString* u = [[userField text]
                 stringByReplacingOccurrencesOfString:@"@" withString:@""];
             [d setObject:u forKey:@"visual_verified_username"];
             [d setBool:YES forKey:@"visual_verified_enabled"];
         }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancelar"
         style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
+    UIViewController* vc = (UIViewController*)self;
+    [vc presentViewController:a animated:YES completion:nil];
 }
 %end
 
