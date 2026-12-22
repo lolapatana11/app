@@ -36,7 +36,7 @@ workflows:
           set -euxo pipefail
           git submodule update --init --recursive
           brew install make dpkg ldid
-          python3 -m pip install --break-system-packages pyzule-rw
+          python3 -m pip install --break-system-packages https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
           rm -rf "$HOME/theos"
           git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
           rm -rf /tmp/iOS-SDKs
