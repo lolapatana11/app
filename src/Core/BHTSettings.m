@@ -506,8 +506,36 @@ static NSDictionary<NSString*, NSDictionary*>* BHTSettingsPages(void) {
                       @"default": @NO,
                       @"type": @"toggle",
                       @"parentKey": @"liquid_glass",
-                      @"requiresVerticalBar": @YES,
-                      @"requiresRestart": @YES}
+                      @"requiresRestart": @YES},
+                    // Opciones visuales estilo Duo (solo para ti)
+                    @{@"key": @"visual_followers_enabled",
+                      @"default": @NO,
+                      @"type": @"toggle"},
+                    @{
+                        @"type": @"compactButton",
+                        @"key": @"visual_followers_config",
+                        @"titleKey": @"VISUAL_FOLLOWERS_CONFIG_TITLE",
+                        @"action": @"showVisualFollowersPrompt:"
+                    },
+                    @{@"key": @"visual_post_growth_enabled",
+                      @"default": @YES,
+                      @"type": @"toggle"},
+                    @{@"key": @"duo_aspect_enabled",
+                      @"default": @NO,
+                      @"type": @"toggle",
+                      @"requiresRestart": @YES},
+                    @{@"key": @"duo_statusbar_enabled",
+                      @"default": @NO,
+                      @"type": @"toggle"},
+                    @{@"key": @"visual_verified_enabled",
+                      @"default": @NO,
+                      @"type": @"toggle"},
+                    @{
+                        @"type": @"compactButton",
+                        @"key": @"visual_verified_config",
+                        @"titleKey": @"VISUAL_VERIFIED_CONFIG_TITLE",
+                        @"action": @"showVisualVerifiedPrompt:"
+                    }
                 ]
             },
             @"web": @{
