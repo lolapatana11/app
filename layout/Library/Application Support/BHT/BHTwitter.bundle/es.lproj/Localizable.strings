@@ -393,3 +393,15 @@
 "COMPOSITION_COMPLETE_SENDING_TWEET_TOAST_NOTIFICATION_MESSAGE" = "Tu respuesta ha sido enviada!";
 "DM_MESSAGE_ACTION_OPEN_GENERIC_TITLE" = "Abrir Tweet";
 "DISMISS_LABEL" = "Descartar";
+"VISUAL_FOLLOWERS_ENABLED_TITLE" = "Seguidores visuales";
+"VISUAL_FOLLOWERS_ENABLED_DETAIL" = "Cambia el número de seguidores que ves tú y haz que suba poco a poco cada día. Solo visual.";
+"VISUAL_FOLLOWERS_CONFIG_TITLE" = "Configurar seguidores visuales";
+"VISUAL_POST_GROWTH_ENABLED_TITLE" = "Me gusta y RT visuales";
+"VISUAL_POST_GROWTH_ENABLED_DETAIL" = "En los tres puntos de un post, pon un objetivo de me gusta y RT y subirán poco a poco en 24 horas. Solo visual.";
+"DUO_ASPECT_ENABLED_TITLE" = "Pantalla estilo Duo";
+"DUO_ASPECT_ENABLED_DETAIL" = "Proporción 1,42:1 del iPhone Duo con franjas negras arriba y abajo.";
+"DUO_STATUSBAR_ENABLED_TITLE" = "Hora y batería estilo Duo";
+"DUO_STATUSBAR_ENABLED_DETAIL" = "Muestra tu hora y batería reales dibujadas estilo Duo en la barra lateral.";
+"VISUAL_VERIFIED_ENABLED_TITLE" = "Verificación visual";
+"VISUAL_VERIFIED_ENABLED_DETAIL" = "Insignia de verificado junto a tu @, solo para ti.";
+"VISUAL_VERIFIED_CONFIG_TITLE" = "Configurar verificación visual";
