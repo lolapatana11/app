@@ -407,3 +407,15 @@
 "COMPOSITION_COMPLETE_SENDING_TWEET_TOAST_NOTIFICATION_MESSAGE" = "Your reply has been sent!";
 "DM_MESSAGE_ACTION_OPEN_GENERIC_TITLE" = "Open Tweet";
 "DISMISS_LABEL" = "Dismiss";
+"VISUAL_FOLLOWERS_ENABLED_TITLE" = "Visual followers";
+"VISUAL_FOLLOWERS_ENABLED_DETAIL" = "Change the follower count only you see and let it grow little by little each day. Visual only.";
+"VISUAL_FOLLOWERS_CONFIG_TITLE" = "Configure visual followers";
+"VISUAL_POST_GROWTH_ENABLED_TITLE" = "Visual likes and reposts";
+"VISUAL_POST_GROWTH_ENABLED_DETAIL" = "From a post's three-dot menu, set a like/repost target and it will grow little by little over 24 hours. Visual only.";
+"DUO_ASPECT_ENABLED_TITLE" = "Duo-style screen";
+"DUO_ASPECT_ENABLED_DETAIL" = "iPhone Duo 1.42:1 aspect with black bars top and bottom.";
+"DUO_STATUSBAR_ENABLED_TITLE" = "Duo-style time and battery";
+"DUO_STATUSBAR_ENABLED_DETAIL" = "Shows your real time and battery drawn Duo-style in the side bar.";
+"VISUAL_VERIFIED_ENABLED_TITLE" = "Visual verification";
+"VISUAL_VERIFIED_ENABLED_DETAIL" = "Verified badge next to your @, only for you.";
+"VISUAL_VERIFIED_CONFIG_TITLE" = "Configure visual verification";
