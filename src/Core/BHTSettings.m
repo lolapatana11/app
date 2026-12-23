@@ -526,12 +526,16 @@ static NSDictionary<NSString*, NSDictionary*>* BHTSettingsPages(void) {
                     @{@"key": @"visual_fake_notifications_enabled",
                       @"default": @NO,
                       @"type": @"toggle"},
-                    @{@"key": @"duo_aspect_enabled",
+                    // v7: clave nueva apagada por defecto; la antigua
+                    // (duo_aspect_enabled) se conserva pero no se aplica.
+                    @{@"key": @"duo_aspect_v7_enabled",
                       @"default": @NO,
-                      @"type": @"toggle"},
+                      @"type": @"toggle",
+                      @"requiresRestart": @YES},
                     @{@"key": @"lower_top_buttons_enabled",
                       @"default": @NO,
-                      @"type": @"toggle"},
+                      @"type": @"toggle",
+                      @"requiresRestart": @YES},
                     @{
                         @"type": @"compactButton",
                         @"key": @"lower_top_buttons_config",
