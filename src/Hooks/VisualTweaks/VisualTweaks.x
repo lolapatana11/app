@@ -20,21 +20,21 @@ static long long nfbLastComments = 0;
 static id NFBCurrentAccount(void) {
     Class hostClass = objc_getClass("T1HostViewController");
     if (!hostClass) return nil;
-    id host = ((id (*)(id, SEL))objc_msgSend)((id)hostClass,
+    id host = ((id (*)(id, SEL))(void*)objc_msgSend)((id)hostClass,
         @selector(sharedHostViewController));
     if (![host respondsToSelector:@selector(currentAccount)]) return nil;
-    return ((id (*)(id, SEL))objc_msgSend)(host, @selector(currentAccount));
+    return ((id (*)(id, SEL))(void*)objc_msgSend)(host, @selector(currentAccount));
 }
 static long long NFBUserIDOf(id obj) {
     if (obj && [obj respondsToSelector:@selector(userID)])
-        return ((long long (*)(id, SEL))objc_msgSend)(obj, @selector(userID));
+        return ((long long (*)(id, SEL))(void*)objc_msgSend)(obj, @selector(userID));
     return 0;
 }
 static NSString* NFBUsernameOf(id obj) {
     for (NSString* key in @[@"username", @"screenName", @"displayUsername"]) {
         SEL sel = NSSelectorFromString(key);
         if (obj && [obj respondsToSelector:sel]) {
-            id v = ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+            id v = ((id (*)(id, SEL))(void*)objc_msgSend)(obj, sel);
             if ([v isKindOfClass:[NSString class]] && [v length])
                 return [[v stringByReplacingOccurrencesOfString:@"@" withString:@""]
                     lowercaseString];
@@ -53,7 +53,7 @@ static BOOL NFBObjectMatchesAccount(id obj, long long myID, NSString* myName, in
                             @"profileUser", @"account", @"viewModel"]) {
         SEL sel = NSSelectorFromString(key);
         if ([obj respondsToSelector:sel]) {
-            id child = ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+            id child = ((id (*)(id, SEL))(void*)objc_msgSend)(obj, sel);
             if (child && child != obj &&
                 NFBObjectMatchesAccount(child, myID, myName, depth - 1))
                 return YES;
@@ -158,16 +158,16 @@ static NSString* NFBTextOfView(UIView* view) {
     if ([view isKindOfClass:[UILabel class]]) return [(UILabel*)view text];
     if ([view isKindOfClass:[UITextView class]]) return [(UITextView*)view text];
     if ([view respondsToSelector:@selector(textModel)]) {
-        id model = ((id (*)(id, SEL))objc_msgSend)(view, @selector(textModel));
+        id model = ((id (*)(id, SEL))(void*)objc_msgSend)(view, @selector(textModel));
         if ([model respondsToSelector:@selector(attributedString)]) {
-            id attr = ((id (*)(id, SEL))objc_msgSend)(model,
+            id attr = ((id (*)(id, SEL))(void*)objc_msgSend)(model,
                 @selector(attributedString));
             if ([attr isKindOfClass:[NSAttributedString class]])
                 return [(NSAttributedString*)attr string];
         }
     }
     if ([view respondsToSelector:@selector(attributedText)]) {
-        id attr = ((id (*)(id, SEL))objc_msgSend)(view, @selector(attributedText));
+        id attr = ((id (*)(id, SEL))(void*)objc_msgSend)(view, @selector(attributedText));
         if ([attr isKindOfClass:[NSAttributedString class]])
             return [(NSAttributedString*)attr string];
     }
@@ -514,7 +514,7 @@ static BOOL nfbInBadge = NO;
         NSString* rewritten = objc_getAssociatedObject(view,
             &NFBFollowersRewrittenKey);
         id attr0 = [model respondsToSelector:@selector(attributedString)]
-            ? ((id (*)(id, SEL))objc_msgSend)(model, @selector(attributedString))
+            ? ((id (*)(id, SEL))(void*)objc_msgSend)(model, @selector(attributedString))
             : nil;
         if (originalModel && [attr0 isKindOfClass:[NSAttributedString class]] &&
             [[(NSAttributedString*)attr0 string] isEqualToString:rewritten]) {
@@ -526,7 +526,7 @@ static BOOL nfbInBadge = NO;
     }
     if (!nfbRewritingFollowers && model &&
         [model respondsToSelector:@selector(attributedString)]) {
-        id attr = ((id (*)(id, SEL))objc_msgSend)(model,
+        id attr = ((id (*)(id, SEL))(void*)objc_msgSend)(model,
             @selector(attributedString));
         if ([attr isKindOfClass:[NSAttributedString class]]) {
             NSString* source = NFBFollowersSourceText(view,
@@ -564,7 +564,7 @@ static BOOL nfbInBadge = NO;
     UIView* view = (UIView*)self;
     if ([view window] && !nfbRewritingFollowers &&
         [view respondsToSelector:@selector(textModel)]) {
-        id model = ((id (*)(id, SEL))objc_msgSend)(view, @selector(textModel));
+        id model = ((id (*)(id, SEL))(void*)objc_msgSend)(view, @selector(textModel));
         if (model) [view performSelector:@selector(setTextModel:)
                               withObject:model];
     }
@@ -957,7 +957,7 @@ static void NFBRefreshTree(UIView* view, int* budget) {
                objc_getAssociatedObject(view, &NFBFollowersOriginalModelKey) &&
                !nfbRewritingFollowers &&
                [view respondsToSelector:@selector(textModel)]) {
-        id model = ((id (*)(id, SEL))objc_msgSend)(view, @selector(textModel));
+        id model = ((id (*)(id, SEL))(void*)objc_msgSend)(view, @selector(textModel));
         if (model) [view performSelector:@selector(setTextModel:)
                               withObject:model];
     }
