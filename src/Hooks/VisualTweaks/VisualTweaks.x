@@ -3,6 +3,7 @@
 #import "../../Core/BHTSettings.h"
 #import "../../Core/BHTBundle.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <math.h>
 #import "../../Headers/T1Headers.h"
 
