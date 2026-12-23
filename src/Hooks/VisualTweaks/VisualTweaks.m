@@ -74,97 +74,50 @@ static NSString* const kPostTargets = @"visual_post_targets";
     [f setNumberStyle:NSNumberFormatterDecimalStyle];
     return [f stringFromNumber:@(count)] ?: [@(count) stringValue];
 }
++ (NSString*)exportBackupJSON {
+    NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary* out = [NSMutableDictionary dictionary];
+    [out setObject:@1 forKey:@"version"];
+    NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
+        @"visual_followers_per_day",@"visual_post_growth_enabled",
+        @"visual_verified_enabled",@"visual_verified_username",
+        @"vertical_tab_rail",@"lower_top_buttons_enabled"];
+    for (NSString* k in keys) {
+        id v = [d objectForKey:k];
+        if (v) [out setObject:v forKey:k];
+    }
+    NSDate* start = [d objectForKey:kFollowersStart];
+    if ([start isKindOfClass:[NSDate class]])
+        [out setObject:@([start timeIntervalSince1970]) forKey:@"visual_followers_start_ts"];
+    NSDictionary* targets = [d dictionaryForKey:kPostTargets];
+    if (targets) [out setObject:targets forKey:kPostTargets];
+    NSData* data = [NSJSONSerialization dataWithJSONObject:out options:NSJSONWritingPrettyPrinted error:nil];
+    return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"{}";
+}
 
-// MARK: - Chrome estilo Duo (hora/batería reales + separación de botones)
-//
-// Layout de la barra lateral derecha, de arriba abajo, SIN solapes:
-//   [hora + batería/wifi reales]   (opcional, Laboratorio)
-//   [foto de perfil]               separación >= 16 pt
-//   [botón atrás]                  separación >= 16 pt
-//   [botón + publicar]             separación >= 24 pt
-//   ... espacio flexible ...
-//   [pastilla vertical]            pegada abajo, margen inferior seguro
-// Cada elemento tiene su hueco fijo en una pila vertical (UIStackView con
-// spacing), así que es imposible que se monten unos encima de otros ni
-// sobre el contenido: la franja reserva su ancho con safeAreaInsets.
-+ (void)installDuoChromeIfNeeded {
-    BOOL status = [BHTSettings boolForKey:@"duo_statusbar_enabled"];
-    BOOL aspect = [BHTSettings boolForKey:@"duo_aspect_enabled"];
-    if (!status && !aspect) return;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIWindow* win = nil;
-        NSSet* scenes = [[UIApplication sharedApplication] connectedScenes];
-        for (UIScene* s in scenes) {
-            if ([s isKindOfClass:[UIWindowScene class]]) {
-                for (UIWindow* w in [(UIWindowScene*)s windows])
-                    if ([w isKeyWindow]) win = w;
-            }
-        }
-        if (!win || [win viewWithTag:0xD00]) return;
-
-        CGFloat railW = 72;
-        UIView* rail = [[UIView alloc] init];
-        [rail setTag:0xD00];
-        [rail setBackgroundColor:[UIColor blackColor]];
-        [rail setTranslatesAutoresizingMaskIntoConstraints:NO];
-        [win addSubview:rail];
-        [NSLayoutConstraint activateConstraints:@[
-            [rail.topAnchor constraintEqualToAnchor:win.topAnchor],
-            [rail.bottomAnchor constraintEqualToAnchor:win.bottomAnchor],
-            [rail.trailingAnchor constraintEqualToAnchor:win.trailingAnchor],
-            [rail.widthAnchor constraintEqualToConstant:railW],
-        ]];
-
-        UIStackView* stack = [[UIStackView alloc] init];
-        [stack setAxis:UILayoutConstraintAxisVertical];
-        [stack setAlignment:UIStackViewAlignmentCenter];
-        [stack setSpacing:16]; // separación clara entre foto/atrás/+
-        [stack setTranslatesAutoresizingMaskIntoConstraints:NO];
-        [rail addSubview:stack];
-        [NSLayoutConstraint activateConstraints:@[
-            [stack.topAnchor constraintEqualToAnchor:rail.safeAreaLayoutGuide.topAnchor
-                                            constant:12],
-            [stack.leadingAnchor constraintEqualToAnchor:rail.leadingAnchor],
-            [stack.trailingAnchor constraintEqualToAnchor:rail.trailingAnchor],
-        ]];
-
-        if (status) {
-            UILabel* clock = [[UILabel alloc] init];
-            [clock setTextColor:[UIColor whiteColor]];
-            [clock setFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]];
-            [clock setTag:0xD01];
-            [stack addArrangedSubview:clock];
-
-            UILabel* battery = [[UILabel alloc] init];
-            [battery setTextColor:[UIColor whiteColor]];
-            [battery setFont:[UIFont systemFontOfSize:11]];
-            [battery setTag:0xD02];
-            [stack addArrangedSubview:battery];
-
-            [[UIDevice currentDevice] setBatteryMonitoringEnabled:YES];
-            // Refresco cada 30 s con hora y batería REALES del iPhone.
-            [NSTimer scheduledTimerWithTimeInterval:30 repeats:YES
-                block:^(NSTimer* t) {
-                    NSDateFormatter* df = [[NSDateFormatter alloc] init];
-                    [df setDateFormat:@"HH:mm"];
-                    [clock setText:[df stringFromDate:[NSDate date]]];
-                    float lvl = [[UIDevice currentDevice] batteryLevel];
-                    NSString* batteryText = lvl >= 0
-                        ? [NSString stringWithFormat:@"%d%% 􀙇",
-                              (int)lroundf(lvl * 100)]
-                        : @"􀙇";
-                    [battery setText:batteryText];
-                }];
-            // Primer pintado inmediato
-            NSDateFormatter* df = [[NSDateFormatter alloc] init];
-            [df setDateFormat:@"HH:mm"];
-            [clock setText:[df stringFromDate:[NSDate date]]];
-        }
-        // Foto de perfil, botón atrás y botón + los dibuja X en su barra
-        // vertical (v2); aquí solo se reserva el hueco con spacing para que
-        // nunca se monten sobre la pastilla ni entre ellos. La pastilla va
-        // abajo del todo, separada del + por el espacio flexible de la pila.
-    });
++ (BOOL)importBackupJSON:(NSString*)json {
+    NSData* data = [json dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data) return NO;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![obj isKindOfClass:[NSDictionary class]]) return NO;
+    NSDictionary* in = (NSDictionary*)obj;
+    NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
+    NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
+        @"visual_followers_per_day",@"visual_post_growth_enabled",
+        @"visual_verified_enabled",@"visual_verified_username",
+        @"vertical_tab_rail",@"lower_top_buttons_enabled"];
+    for (NSString* k in keys) {
+        id v = [in objectForKey:k];
+        if (v && v != [NSNull null]) [d setObject:v forKey:k];
+    }
+    NSNumber* ts = [in objectForKey:@"visual_followers_start_ts"];
+    if ([ts isKindOfClass:[NSNumber class]])
+        [d setObject:[NSDate dateWithTimeIntervalSince1970:[ts doubleValue]] forKey:kFollowersStart];
+    NSDictionary* targets = [in objectForKey:kPostTargets];
+    if ([targets isKindOfClass:[NSDictionary class]])
+        [d setObject:targets forKey:kPostTargets];
+    [d synchronize];
+    return YES;
 }
 
 @end

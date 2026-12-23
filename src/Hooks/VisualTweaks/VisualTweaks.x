@@ -148,50 +148,6 @@ static BOOL nfbInBadge = NO;
 }
 %end
 
-// MARK: - Proporción Duo 1,42:1 con franjas negras arriba y abajo
-%hook UIViewController
-- (void)viewDidLayoutSubviews {
-    %orig;
-    if (![BHTSettings boolForKey:@"duo_aspect_enabled"]) return;
-    UIViewController* vc = (UIViewController*)self;
-    if ([vc parentViewController]) return; // solo raíz
-    UIView* rootView = [vc view];
-    CGRect rootBounds = [rootView bounds];
-    CGSize size = rootBounds.size;
-    if (size.width <= 0) return;
-    CGFloat wantedHeight = size.width * 1.42;
-    CGFloat inset = MAX(0, (size.height - wantedHeight) / 2.0);
-    UIEdgeInsets cur = [vc additionalSafeAreaInsets];
-    if (fabs(cur.top - inset) > 1) {
-        cur.top = inset;
-        cur.bottom = inset;
-        [vc setAdditionalSafeAreaInsets:cur];
-    }
-    // Franjas negras pintadas encima de las zonas reservadas.
-    NSArray* tags = @[@0xD10, @0xD11];
-    for (NSNumber* tagNumber in tags) {
-        NSInteger tag = [tagNumber integerValue];
-        UIView* bar = [rootView viewWithTag:tag];
-        if (!bar) {
-            bar = [[UIView alloc] init];
-            [bar setTag:tag];
-            [bar setBackgroundColor:[UIColor blackColor]];
-            [bar setUserInteractionEnabled:NO];
-            [rootView addSubview:bar];
-        }
-        CGRect barFrame = tag == 0xD10
-            ? CGRectMake(0, 0, size.width, inset)
-            : CGRectMake(0, size.height - inset, size.width, inset);
-        [bar setFrame:barFrame];
-        [rootView bringSubviewToFront:bar];
-    }
-}
-- (void)viewDidAppear:(BOOL)animated {
-    %orig;
-    [NFBVisualTweaks installDuoChromeIfNeeded];
-}
-%end
-
 // MARK: - Acciones de ajustes (prompts en español)
 %hook ModernSettingsPageViewController
 %new
@@ -248,6 +204,65 @@ static BOOL nfbInBadge = NO;
         style:UIAlertActionStyleCancel handler:nil]];
     UIViewController* vc = (UIViewController*)self;
     [vc presentViewController:a animated:YES completion:nil];
+}
+
+
+%new
+- (void)exportVisualBackup:(id)sender {
+    NSString* json = [NFBVisualTweaks exportBackupJSON];
+    UIPasteboard* pb = [UIPasteboard generalPasteboard];
+    [pb setString:json];
+    UIAlertController* a = [UIAlertController
+        alertControllerWithTitle:@"Copia guardada"
+        message:@"Copia de seguidores, me gusta y RT ficticios copiada. Pégala donde quieras guardarla."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Vale" style:UIAlertActionStyleDefault handler:nil]];
+    UIViewController* vc = (UIViewController*)self;
+    [vc presentViewController:a animated:YES completion:nil];
+}
+%new
+- (void)importVisualBackup:(id)sender {
+    UIAlertController* a = [UIAlertController
+        alertControllerWithTitle:@"Restaurar copia"
+        message:@"Pega tu copia JSON de seguidores, me gusta y RT ficticios."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
+        [tf setPlaceholder:@"Pega aquí la copia"];
+    }];
+    [a addAction:[UIAlertAction actionWithTitle:@"Restaurar"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction* _) {
+            UITextField* f = [[a textFields] objectAtIndex:0];
+            BOOL ok = [NFBVisualTweaks importBackupJSON:[f text]];
+            UIAlertController* b = [UIAlertController
+                alertControllerWithTitle:ok ? @"Restaurado" : @"No válido"
+                message:ok ? @"Valores ficticios restaurados. Cierra y abre X." : @"Esa copia no se pudo leer."
+                preferredStyle:UIAlertControllerStyleAlert];
+            [b addAction:[UIAlertAction actionWithTitle:@"Vale" style:UIAlertActionStyleDefault handler:nil]];
+            UIViewController* vc = (UIViewController*)self;
+            [vc presentViewController:b animated:YES completion:nil];
+        }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    UIViewController* vc = (UIViewController*)self;
+    [vc presentViewController:a animated:YES completion:nil];
+}
+
+%end
+
+// MARK: - Bajar botones superiores (atrás/ajustes/foto, sin pisarse)
+// Mueve TODA la barra de navegación 14 pt hacia abajo como un bloque:
+// atrás, ajustes y foto mantienen su separación, ninguno se monta sobre
+// otro. No se mueven frames sueltos (eso cerraba la app con el parche).
+// Apagado por defecto en Laboratorio; si deja hueco o tapa contenido, se
+// apaga y vuelve a su sitio.
+%hook UINavigationBar
+- (void)layoutSubviews {
+    %orig;
+    UINavigationBar* bar = (UINavigationBar*)self;
+    if ([BHTSettings boolForKey:@"lower_top_buttons_enabled"]) {
+        [bar setTransform:CGAffineTransformMakeTranslation(0, 14)];
+    } else {
+        [bar setTransform:CGAffineTransformIdentity];
+    }
 }
 %end
 
