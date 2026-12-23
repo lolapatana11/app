@@ -3,7 +3,6 @@
 #import "../../Core/BHTSettings.h"
 #import "../../Core/BHTBundle.h"
 #import <objc/runtime.h>
-#import <objc/message.h>
 #include <math.h>
 #import "../../Headers/T1Headers.h"
 
@@ -494,8 +493,13 @@ static BOOL nfbInBadge = NO;
     %orig;
     UILabel* label = (UILabel*)self;
     // Al entrar en pantalla ya existe la jerarquía del drawer con tu @.
-    if ([label window] && [[label text] length] && !nfbRewritingFollowers)
-        [label setText:[label text]];
+    // Solo etiquetas que puedan ser el contador (no todas: era carísimo).
+    NSString* t = [label text];
+    if ([label window] && [t length] && [t length] <= 120 &&
+        !nfbRewritingFollowers &&
+        (NFBTextHasFollowersWord(t) ||
+         objc_getAssociatedObject(label, &NFBFollowersOriginalKey)))
+        [label setText:t];
 }
 %end
 
@@ -824,25 +828,36 @@ static void NFBEnsureStrip(UIView* rootView, UIView* bar, CGRect windowRect,
     }
     CGRect frame = [host convertRect:windowRect fromView:nil];
     if (!CGRectEqualToRect([strip frame], frame)) [strip setFrame:frame];
-    if (bar) {
-        [host insertSubview:strip belowSubview:bar];
-        [host bringSubviewToFront:bar]; // botones siempre encima de la franja
-    } else if ([strip superview] != host) {
-        [host addSubview:strip];
+    // v3: insert/bringSubviewToFront incondicionales dentro de layout
+    // invalidaban el layout otra vez -> bucle infinito y congelación.
+    // Solo tocar la jerarquía si de verdad falta o está mal colocada.
+    if ([strip superview] != host) {
+        if (bar) [host insertSubview:strip belowSubview:bar];
+        else [host addSubview:strip];
+    }
+    if (bar && [[host subviews] lastObject] != bar) {
+        NSUInteger stripIdx = [[host subviews] indexOfObject:strip];
+        NSUInteger barIdx = [[host subviews] indexOfObject:bar];
+        if (stripIdx != NSNotFound && barIdx != NSNotFound && stripIdx > barIdx)
+            [host bringSubviewToFront:bar]; // botones encima, solo si hace falta
     }
 }
+static BOOL nfbApplyingDuo = NO;
 static void NFBApplyDuoInsets(UIViewController* vc, BOOL force) {
-    if (!vc) return;
+    if (!vc || nfbApplyingDuo) return; // sin reentrada desde layout
+    nfbApplyingDuo = YES;
     UIWindow* win = [[vc view] window];
-    if (!win || [win rootViewController] != vc) return; // solo raíz
+    if (!win || [win rootViewController] != vc) { nfbApplyingDuo = NO; return; }
     CGSize size = [[vc view] bounds].size;
-    if (size.width <= 0 || size.height <= size.width) return; // solo vertical
+    if (size.width <= 0 || size.height <= size.width) { nfbApplyingDuo = NO; return; }
     BOOL duo = [BHTSettings boolForKey:@"duo_aspect_enabled"];
     BOOL rail = [BHTSettings boolForKey:@"vertical_tab_rail"];
     CGFloat lower = [NFBVisualTweaks lowerTopButtonsOffset];
     NSString* signature = [NSString stringWithFormat:@"%.0fx%.0f-%d-%d-%.0f",
         size.width, size.height, duo, rail, lower];
-    if (!force && [signature isEqualToString:nfbLastInsetSignature]) return;
+    if (!force && [signature isEqualToString:nfbLastInsetSignature]) {
+        nfbApplyingDuo = NO; return;
+    }
     nfbLastInsetSignature = [signature copy];
 
     CGFloat topInset = lower, bottomInset = 0;
@@ -905,6 +920,7 @@ static void NFBApplyDuoInsets(UIViewController* vc, BOOL force) {
         [escape setCancelsTouchesInView:NO];
         [win addGestureRecognizer:escape];
     }
+    nfbApplyingDuo = NO;
 }
 %hook UIViewController
 - (void)viewDidLayoutSubviews {
@@ -920,25 +936,14 @@ static void NFBApplyDuoInsets(UIViewController* vc, BOOL force) {
 }
 %end
 
-// La tab bar vertical puede aparecer/recolocarse sin que cambie el tamaño:
-// al hacer layout, si la franja derecha falta, se fuerza un refresco.
-%hook _TtC11XNavigation10TabBarView
-- (void)layoutSubviews {
-    %orig;
-    UIView* bar = (UIView*)self;
-    if (![bar window] ||
-        ![BHTSettings boolForKey:@"vertical_tab_rail"]) return;
-    UIView* host = [bar superview];
-    if (host && ![host viewWithTag:987652]) {
-        UIViewController* root = [[bar window] rootViewController];
-        if (root) NFBApplyDuoInsets(root, YES);
-    } else if (host) {
-        [host bringSubviewToFront:bar];
-    }
-}
-%end
+// v3 tenía aquí un hook de layoutSubviews de la tab bar que llamaba a
+// bringSubviewToFront / NFBApplyDuoInsets(force) en cada layout: eso
+// invalida el layout y se repite sin fin -> app congelada al abrir/tocar.
+// Eliminado: la franja se repone en viewDidLayoutSubviews de la raíz
+// (con firma) y en viewDidAppear, sin tocar la jerarquía en cada layout.
 
 // MARK: - Refresco al instante al activar/desactivar en Laboratorio
+static int nfbReloadsLeft = 0;
 static void NFBRefreshTree(UIView* view, int* budget) {
     if (!view || *budget <= 0) return;
     (*budget)--;
@@ -956,12 +961,18 @@ static void NFBRefreshTree(UIView* view, int* budget) {
         if (model) [view performSelector:@selector(setTextModel:)
                               withObject:model];
     }
-    if ([view isKindOfClass:[UITableView class]] ||
-        [view isKindOfClass:[UICollectionView class]]) {
-        UIScrollView* scroll = (UIScrollView*)view;
-        CGPoint offset = [scroll contentOffset];
-        [(id)scroll reloadData];
-        [scroll setContentOffset:offset animated:NO];
+    if (([view isKindOfClass:[UITableView class]] ||
+         [view isKindOfClass:[UICollectionView class]]) &&
+        [view window] && ![(UIScrollView*)view isHidden]) {
+        // v3 recargaba TODAS las tablas/colecciones del árbol: carísimo.
+        // Máximo unas pocas visibles; el resto se actualiza al reutilizar.
+        if (nfbReloadsLeft > 0) {
+            nfbReloadsLeft--;
+            UIScrollView* scroll = (UIScrollView*)view;
+            CGPoint offset = [scroll contentOffset];
+            [(id)scroll reloadData];
+            [scroll setContentOffset:offset animated:NO];
+        }
     }
     if ([view isKindOfClass:[UINavigationBar class]])
         [view setNeedsLayout];
@@ -970,16 +981,37 @@ static void NFBRefreshTree(UIView* view, int* budget) {
 }
 static void NFBDefaultsChanged(NSNotification* note) {
     (void)note;
-    dispatch_async(dispatch_get_main_queue(), ^{
+    // v3: esta notificación salta con CUALQUIER escritura de defaults de X
+    // (constantes al tocar/abrir) y cada vez se hacía synchronize + trabajo
+    // en el hilo principal -> congelación. Ahora: solo si cambió alguna
+    // clave nuestra, y con debounce de 0,3 s agrupando ráfagas.
+    static NSString* lastSnapshot = nil;
+    static BOOL scheduled = NO;
+    NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
+    NSString* snapshot = [NSString stringWithFormat:@"%d-%d-%d-%d-%ld-%d",
+        [d boolForKey:@"visual_followers_enabled"],
+        [d boolForKey:@"visual_post_growth_enabled"],
+        [d boolForKey:@"duo_aspect_enabled"],
+        [d boolForKey:@"vertical_tab_rail"],
+        (long)[d integerForKey:@"lower_top_buttons_offset"],
+        [d boolForKey:@"lower_top_buttons_enabled"]];
+    if ([snapshot isEqualToString:lastSnapshot]) return;
+    lastSnapshot = [snapshot copy];
+    if (scheduled) return;
+    scheduled = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        scheduled = NO;
         NSInteger changed = [NFBVisualTweaks syncToggleStates];
         for (UIScene* scene in
              [[UIApplication sharedApplication] connectedScenes]) {
             if (![scene isKindOfClass:[UIWindowScene class]]) continue;
             for (UIWindow* win in [(UIWindowScene*)scene windows]) {
                 UIViewController* root = [win rootViewController];
-                if (root) NFBApplyDuoInsets(root, NO);
+                if (root) NFBApplyDuoInsets(root, YES);
                 if (changed) {
-                    int budget = 4000;
+                    int budget = 1500;
+                    nfbReloadsLeft = 4;
                     NFBRefreshTree(win, &budget);
                 }
             }

@@ -190,7 +190,7 @@ static NSString* const kPostsPausedAt = @"visual_posts_paused_at";
     NSMutableDictionary* out = [NSMutableDictionary dictionary];
     [out setObject:@4 forKey:@"version"];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
         @"lower_top_buttons_offset",@"duo_aspect_enabled"];
@@ -215,7 +215,7 @@ static NSString* const kPostsPausedAt = @"visual_posts_paused_at";
     NSDictionary* in = (NSDictionary*)obj;
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
         @"lower_top_buttons_offset",@"duo_aspect_enabled"];
@@ -245,24 +245,25 @@ static NSString* const kPostsPausedAt = @"visual_posts_paused_at";
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     double now = [[NSDate date] timeIntervalSince1970];
     NSInteger changed = 0;
+    BOOL wrote = NO;
     syncing = YES;
     // Seguidores
     NSNumber* fPaused = [d objectForKey:kFollowersPausedAt];
     if (!followers && ![fPaused isKindOfClass:[NSNumber class]] &&
         [d objectForKey:kFollowersStart]) {
-        [d setObject:@(now) forKey:kFollowersPausedAt];
+        [d setObject:@(now) forKey:kFollowersPausedAt]; wrote = YES;
     } else if (followers && [fPaused isKindOfClass:[NSNumber class]]) {
         NSDate* start = [d objectForKey:kFollowersStart];
         if ([start isKindOfClass:[NSDate class]])
             [d setObject:[start dateByAddingTimeInterval:now - [fPaused doubleValue]]
                   forKey:kFollowersStart];
-        [d removeObjectForKey:kFollowersPausedAt];
+        [d removeObjectForKey:kFollowersPausedAt]; wrote = YES;
     }
     // Mg/RT/comentarios
     NSNumber* pPaused = [d objectForKey:kPostsPausedAt];
     NSDictionary* targets = [d dictionaryForKey:kPostTargets];
     if (!posts && ![pPaused isKindOfClass:[NSNumber class]] && [targets count]) {
-        [d setObject:@(now) forKey:kPostsPausedAt];
+        [d setObject:@(now) forKey:kPostsPausedAt]; wrote = YES;
     } else if (posts && [pPaused isKindOfClass:[NSNumber class]]) {
         double shift = now - [pPaused doubleValue];
         if (shift > 0 && [targets count]) {
@@ -278,9 +279,11 @@ static NSString* const kPostsPausedAt = @"visual_posts_paused_at";
             }
             [d setObject:all forKey:kPostTargets];
         }
-        [d removeObjectForKey:kPostsPausedAt];
+        [d removeObjectForKey:kPostsPausedAt]; wrote = YES;
     }
-    [d synchronize];
+    // SIN synchronize incondicional: se llamaba en cada cambio de defaults
+    // de X (constantes) y bloqueaba el hilo principal -> congelación v3.
+    if (wrote) [d synchronize];
     syncing = NO;
     if (initialized) {
         if (followers != lastFollowers) changed |= 1;
