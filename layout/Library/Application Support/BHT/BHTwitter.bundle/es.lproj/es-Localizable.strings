@@ -404,6 +404,8 @@
 
 "LOWER_TOP_BUTTONS_ENABLED_TITLE" = "Bajar botones superiores";
 
+"VISUAL_RANDOM_POST_ENABLED_TITLE" = "Modo aleatorio mg/RT/comentarios";
+"VISUAL_RANDOM_POST_ENABLED_DETAIL" = "En tus posts, objetivos aleatorios proporcionales a tus seguidores ficticios, repartidos en 24 horas. Solo visual.";
 "VISUAL_FAKE_NOTIFICATIONS_ENABLED_TITLE" = "Notificaciones visuales";
 "VISUAL_FAKE_NOTIFICATIONS_ENABLED_DETAIL" = "En Notificaciones verás lo que suben tus me gusta, RT, comentarios y seguidores ficticios. Solo local, solo para ti.";
 "VISUAL_BACKUP_EXPORT_TITLE" = "Guardar copia (seguidores/mg/RT/comentarios)";
