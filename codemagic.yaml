@@ -1,12 +1,9 @@
 workflows:
   neofreebird-x:
-    name: NeoFreeBird X
+    name: NeoFreeBird X deb
     instance_type: mac_mini_m2
     max_build_duration: 120
     inputs:
-      decrypted_ipa_url:
-        description: Decrypted IPA URL
-        default: "https://litter.catbox.moe/gs6e7m.ipa"
       sdk_version:
         description: iOS SDK version
         default: "26.5"
@@ -16,27 +13,17 @@ workflows:
       deploy_format:
         description: rootless, rootful or sideloaded
         default: "sideloaded"
-      twitter_branding:
-        description: Rebrand to Twitter (true/false)
-        default: "true"
-      resource_pack_url:
-        description: Resource pack URL
-        default: "https://litter.catbox.moe/p63f20.zip"
     environment:
       vars:
         SDK_VERSION: "${{ inputs.sdk_version }}"
         TARGET_VERSION: "${{ inputs.target_version }}"
         DEPLOY_FORMAT: "${{ inputs.deploy_format }}"
-        TWITTER_BRANDING: "${{ inputs.twitter_branding }}"
-        RESOURCE_PACK_URL: "${{ inputs.resource_pack_url }}"
-        DECRYPTED_IPA_URL: "${{ inputs.decrypted_ipa_url }}"
     scripts:
       - name: Install dependencies
         script: |
           set -euxo pipefail
           git submodule update --init --recursive
           brew install make dpkg ldid
-          python3 -m pip install --break-system-packages https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
           rm -rf "$HOME/theos"
           git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
           rm -rf /tmp/iOS-SDKs
@@ -45,9 +32,6 @@ workflows:
           git sparse-checkout set "iPhoneOS${SDK_VERSION}.sdk" "iPhoneOS16.5.sdk"
           mkdir -p "$HOME/theos/sdks"
           cp -R "iPhoneOS${SDK_VERSION}.sdk" "iPhoneOS16.5.sdk" "$HOME/theos/sdks/"
-          cd "$CM_BUILD_DIR"
-          mkdir -p packages
-          curl -fL "$DECRYPTED_IPA_URL" -o packages/com.atebits.Tweetie2.ipa
       - name: Build package
         script: |
           set -euxo pipefail
@@ -58,13 +42,5 @@ workflows:
           chmod +x build.sh
           ./build.sh "--${DEPLOY_FORMAT}"
           ls -la packages
-      - name: Create IPA
-        script: |
-          set -euxo pipefail
-          export THEOS="$HOME/theos"
-          chmod +x rebrand.sh || true
-          ./rebrand.sh
-          ls -la packages
     artifacts:
-      - packages/*.ipa
       - packages/*.deb
