@@ -394,16 +394,18 @@
 "DM_MESSAGE_ACTION_OPEN_GENERIC_TITLE" = "Abrir Tweet";
 "DISMISS_LABEL" = "Descartar";
 "VISUAL_FOLLOWERS_ENABLED_TITLE" = "Seguidores visuales";
-"VISUAL_FOLLOWERS_ENABLED_DETAIL" = "Cambia el número de seguidores que ves tú y haz que suba poco a poco cada día. Solo visual.";
+"VISUAL_FOLLOWERS_ENABLED_DETAIL" = "Cambia solo el número de seguidores de tu cuenta que ves tú y haz que suba poco a poco cada día. Solo visual.";
 "VISUAL_FOLLOWERS_CONFIG_TITLE" = "Configurar seguidores visuales";
-"VISUAL_POST_GROWTH_ENABLED_TITLE" = "Me gusta y RT visuales";
-"VISUAL_POST_GROWTH_ENABLED_DETAIL" = "En los tres puntos de un post, pon un objetivo de me gusta y RT y subirán poco a poco en 24 horas. Solo visual.";
+"VISUAL_POST_GROWTH_ENABLED_TITLE" = "Mg, RT y comentarios visuales";
+"VISUAL_POST_GROWTH_ENABLED_DETAIL" = "En los tres puntos de un post, pon un objetivo de me gusta, RT y comentarios y subirán poco a poco en 24 horas. Solo visual.";
 "VISUAL_VERIFIED_ENABLED_TITLE" = "Verificación visual";
 "VISUAL_VERIFIED_ENABLED_DETAIL" = "Insignia de verificado junto a tu @, solo para ti.";
 "VISUAL_VERIFIED_CONFIG_TITLE" = "Configurar verificación visual";
 
 "LOWER_TOP_BUTTONS_ENABLED_TITLE" = "Bajar botones superiores";
 
-"VISUAL_BACKUP_EXPORT_TITLE" = "Guardar copia (seguidores/mg/RT)";
+"VISUAL_FAKE_NOTIFICATIONS_ENABLED_TITLE" = "Notificaciones visuales";
+"VISUAL_FAKE_NOTIFICATIONS_ENABLED_DETAIL" = "En Notificaciones verás lo que suben tus me gusta, RT, comentarios y seguidores ficticios. Solo local, solo para ti.";
+"VISUAL_BACKUP_EXPORT_TITLE" = "Guardar copia (seguidores/mg/RT/comentarios)";
 
-"VISUAL_BACKUP_IMPORT_TITLE" = "Restaurar copia (seguidores/mg/RT)";
+"VISUAL_BACKUP_IMPORT_TITLE" = "Restaurar copia (seguidores/mg/RT/comentarios)";
