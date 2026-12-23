@@ -187,10 +187,11 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSMutableDictionary* out = [NSMutableDictionary dictionary];
     [out setObject:@3 forKey:@"version"];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
-        @"duo_aspect_enabled"];
+        @"lower_top_buttons_offset",
+        @"duo_aspect_enabled",@"duo_aspect_v7_enabled"];
     for (NSString* k in keys) {
         id v = [d objectForKey:k];
         if (v) [out setObject:v forKey:k];
@@ -212,10 +213,11 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSDictionary* in = (NSDictionary*)obj;
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
-        @"duo_aspect_enabled"];
+        @"lower_top_buttons_offset",
+        @"duo_aspect_enabled",@"duo_aspect_v7_enabled"];
     for (NSString* k in keys) {
         id v = [in objectForKey:k];
         if (v && v != [NSNull null]) [d setObject:v forKey:k];
@@ -237,14 +239,15 @@ static NSString* const kPostTargets = @"visual_post_targets";
         objectForKey:@"lower_top_buttons_offset"];
     NSInteger offset = stored ? [stored integerValue] : 14; // 14 si no eliges; 0 elegido se respeta
     if (offset < 0) offset = 0;
-    if (offset > 64) offset = 64;
+    if (offset > 40) offset = 40; // v7: tope 40 (valor guardado intacto)
     return (CGFloat)offset;
 }
 
 + (void)duoEscapeTapped:(id)sender {
     // Salida segura: apaga proporción Duo sin entrar en ajustes ni reinstalar.
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
-    [d setBool:NO forKey:@"duo_aspect_enabled"];
+    // Solo la clave v7: el ajuste antiguo queda guardado, sin borrar.
+    [d setBool:NO forKey:@"duo_aspect_v7_enabled"];
     [d synchronize];
     for (UIScene* scene in [[UIApplication sharedApplication] connectedScenes]) {
         if (![scene isKindOfClass:[UIWindowScene class]]) continue;
@@ -253,12 +256,10 @@ static NSString* const kPostTargets = @"visual_post_targets";
             if (root) {
                 // Solo se quita la proporción Duo; la franja vertical y la
                 // altura de botones elegida se quedan como estaban.
-                BOOL rail = [BHTSettings boolForKey:@"vertical_tab_rail"];
                 UIEdgeInsets cur = [root additionalSafeAreaInsets];
                 cur.top = [self lowerTopButtonsOffset];
                 cur.bottom = 0;
-                cur.left = rail ? 6 : 0;
-                cur.right = rail ? 12 : 0;
+                // Laterales intactos: v6 los tocaba y cortaba la píldora.
                 [root setAdditionalSafeAreaInsets:cur];
                 [[root view] setNeedsLayout];
             }
