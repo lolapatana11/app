@@ -187,7 +187,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSMutableDictionary* out = [NSMutableDictionary dictionary];
     [out setObject:@3 forKey:@"version"];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
         @"lower_top_buttons_offset",
@@ -213,7 +213,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSDictionary* in = (NSDictionary*)obj;
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
         @"lower_top_buttons_offset",
@@ -257,7 +257,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
                 // Solo se quita la proporción Duo; la franja vertical y la
                 // altura de botones elegida se quedan como estaban.
                 UIEdgeInsets cur = [root additionalSafeAreaInsets];
-                cur.top = [self lowerTopButtonsOffset];
+                cur.top = 0; // sin inset de botones: no desplazar la foto de perfil
                 cur.bottom = 0;
                 // Laterales intactos: v6 los tocaba y cortaba la píldora.
                 [root setAdditionalSafeAreaInsets:cur];

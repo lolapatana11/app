@@ -739,6 +739,35 @@ static CGFloat NFBAppliedTopOffset(UIView* target) {
     return value ? [value doubleValue] : 0;
 }
 
+
+// Foto grande de perfil / cabecera con banner: nunca se desplaza.
+// Si un contenedor contiene un avatar grande (>56 pt) o cuelga de una
+// vista de perfil/banner, queda fuera aunque cumpla la geometría de la
+// franja. Así la foto conserva su solape sobre el banner.
+static BOOL NFBContainsLargeAvatar(UIView* view, int* budget) {
+    if (!view || *budget <= 0) return NO;
+    (*budget)--;
+    NSString* cls = NSStringFromClass([view class]);
+    CGSize sz = [view bounds].size;
+    if ([cls containsString:@"Avatar"] && (sz.width > 56 || sz.height > 56))
+        return YES;
+    for (UIView* sub in [view subviews])
+        if (NFBContainsLargeAvatar(sub, budget)) return YES;
+    return NO;
+}
+static BOOL NFBIsProfileHeaderChrome(UIView* target) {
+    int budget = 200;
+    if (NFBContainsLargeAvatar(target, &budget)) return YES;
+    for (UIView* a = target; a; a = [a superview]) {
+        NSString* cls = NSStringFromClass([a class]);
+        if ([cls containsString:@"ProfileHeader"] ||
+            [cls containsString:@"ProfileBanner"] ||
+            [cls containsString:@"BannerView"])
+            return YES;
+    }
+    return NO;
+}
+
 // Botón suelto de la franja derecha, en su posición natural (sin nuestro
 // desplazamiento). Contenedores agrupados/anchos quedan fuera: si agrupa
 // buscador o cabecera, no se toca.
@@ -757,6 +786,7 @@ static BOOL NFBIsRightStripTopChrome(UIView* target) {
     if (CGRectGetMidX(frame) < winWidth - 64) return NO;
     if (CGRectGetMinY(frame) < -20 || CGRectGetMinY(frame) > 420) return NO;
     if (CGRectGetMaxY(frame) > MIN(500.0, winHeight * 0.55)) return NO;
+    if (NFBIsProfileHeaderChrome(target)) return NO;
     return YES;
 }
 
@@ -828,7 +858,14 @@ static void NFBApplyTopOffset(UIView* target, CGFloat offset) {
 static void NFBMoveRightStripTopChrome(UIView* view) {
     if (!view || ![view window]) return;
     UIView* target = NFBRightStripTargetForView(view);
-    if (!target) return; // nunca restaurar transforms ajenos
+    if (!target) {
+        // Si esta vista (o su contenedor) llevaba nuestro desplazamiento
+        // y ahora queda excluida (p. ej. foto grande de perfil), se quita.
+        for (UIView* a = view; a; a = [a superview])
+            if (objc_getAssociatedObject(a, &nfbTopButtonsAppliedOffsetKey))
+                NFBApplyTopOffset(a, 0);
+        return;
+    }
     CGFloat offset = [BHTSettings boolForKey:@"vertical_tab_rail"]
         ? [NFBVisualTweaks lowerTopButtonsOffset] : 0;
     NFBApplyTopOffset(target, offset);
@@ -883,11 +920,15 @@ static void NFBApplyDuoInsets(UIViewController* vc) {
         vc, size.width, size.height, duo, rail, lower];
     if ([signature isEqualToString:nfbLastInsetSignature]) return;
     nfbLastInsetSignature = [signature copy];
-    CGFloat topInset = lower, bottomInset = 0;
+    // La altura de botones NO se aplica como inset de contenido: eso
+    // bajaba la foto grande del perfil mientras el banner quedaba fijo
+    // arriba y se perdía el solape. Solo Duo (opt-in, apagado por
+    // defecto) usa inset superior.
+    CGFloat topInset = 0, bottomInset = 0;
     if (duo) {
         CGFloat wanted = size.width * 1.42;
         CGFloat total = MIN(MAX(0, size.height - wanted), 144);
-        topInset = MAX(lower, MIN(total * 0.78, 104));
+        topInset = MIN(total * 0.78, 104);
         bottomInset = MIN(total * 0.22, 40);
     }
     UIEdgeInsets cur = [vc additionalSafeAreaInsets];
