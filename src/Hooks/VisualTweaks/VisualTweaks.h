@@ -11,10 +11,14 @@
 + (void)setTargetForStatusID:(long long)statusID
                        likes:(long long)likes
                     retweets:(long long)retweets
+                    comments:(long long)comments
                    baseLikes:(long long)baseLikes
-                 baseRetweets:(long long)baseRetweets;
+                 baseRetweets:(long long)baseRetweets
+                baseComments:(long long)baseComments;
++ (long long)targetForStatusID:(long long)statusID kind:(NSString*)kind;
 + (NSString*)formattedCount:(long long)count;
-// Copia de seguridad JSON de seguidores/me gusta/RT ficticios.
++ (NSArray*)fakeNotificationLines;
+// Copia de seguridad JSON de seguidores/me gusta/RT/comentarios ficticios.
 + (NSString*)exportBackupJSON;
 + (BOOL)importBackupJSON:(NSString*)json;
 @end

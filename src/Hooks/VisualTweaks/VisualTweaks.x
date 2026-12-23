@@ -8,6 +8,64 @@
 static long long nfbLastStatusID = 0;
 static long long nfbLastLikes = 0;
 static long long nfbLastRetweets = 0;
+static long long nfbLastComments = 0;
+
+
+// MARK: - Solo tu cuenta (seguidores ficticios)
+// Antes el hook cambiaba el contador en CUALQUIER perfil. Ahora se compara
+// el perfil mostrado con la cuenta actual (userID y, si no, @). Si no se
+// puede identificar el perfil, NO se aplica: mejor no tocarlo que subirle
+// los seguidores a todo el mundo.
+static id NFBCurrentAccount(void) {
+    Class hostClass = objc_getClass("T1HostViewController");
+    if (!hostClass) return nil;
+    id host = ((id (*)(id, SEL))objc_msgSend)((id)hostClass,
+        @selector(sharedHostViewController));
+    if (![host respondsToSelector:@selector(currentAccount)]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(host, @selector(currentAccount));
+}
+static long long NFBUserIDOf(id obj) {
+    if (obj && [obj respondsToSelector:@selector(userID)])
+        return ((long long (*)(id, SEL))objc_msgSend)(obj, @selector(userID));
+    return 0;
+}
+static NSString* NFBUsernameOf(id obj) {
+    for (NSString* key in @[@"username", @"screenName", @"displayUsername"]) {
+        SEL sel = NSSelectorFromString(key);
+        if (obj && [obj respondsToSelector:sel]) {
+            id v = ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+            if ([v isKindOfClass:[NSString class]] && [v length])
+                return [[v stringByReplacingOccurrencesOfString:@"@" withString:@""]
+                    lowercaseString];
+        }
+    }
+    return nil;
+}
+// Busca userID/@ en el view model y en sus objetos de usuario conocidos.
+static BOOL NFBObjectMatchesAccount(id obj, long long myID, NSString* myName, int depth) {
+    if (!obj || depth < 0) return NO;
+    long long uid = NFBUserIDOf(obj);
+    if (myID != 0 && uid != 0) return uid == myID;
+    NSString* name = NFBUsernameOf(obj);
+    if ([myName length] && [name length]) return [name isEqualToString:myName];
+    for (NSString* key in @[@"userDataSource", @"user", @"representedUser",
+                            @"profileUser", @"account", @"viewModel"]) {
+        SEL sel = NSSelectorFromString(key);
+        if ([obj respondsToSelector:sel]) {
+            id child = ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+            if (child && child != obj &&
+                NFBObjectMatchesAccount(child, myID, myName, depth - 1))
+                return YES;
+        }
+    }
+    return NO;
+}
+static BOOL NFBIsOwnProfile(id viewModel) {
+    id account = NFBCurrentAccount();
+    if (!account) return NO;
+    return NFBObjectMatchesAccount(viewModel, NFBUserIDOf(account),
+                                   NFBUsernameOf(account), 3);
+}
 
 static UIViewController* NFBTopVC(void) {
     UIWindow* win = nil;
@@ -21,25 +79,35 @@ static UIViewController* NFBTopVC(void) {
     return vc;
 }
 
-static void NFBPromptTwoNumbers(NSString* title, void (^done)(long long, long long)) {
+// Acceso rápido: una sola pantalla con los tres objetivos, ya rellena con
+// los valores guardados. Vacío/0 = no tocar ese contador.
+static void NFBPromptTargets(long long sid, long long bl, long long br, long long bc) {
     UIAlertController* a = [UIAlertController
-        alertControllerWithTitle:title
+        alertControllerWithTitle:@"Mg, RT y comentarios visuales"
         message:@"Solo visual, solo para ti. Llegará a ese número en 24 horas."
         preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
-        [tf setPlaceholder:@"Me gusta objetivo (ej. 8300)"];
-        [tf setKeyboardType:UIKeyboardTypeNumberPad];
-    }];
-    [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
-        [tf setPlaceholder:@"RT objetivo (ej. 1200)"];
-        [tf setKeyboardType:UIKeyboardTypeNumberPad];
-    }];
+    NSArray* placeholders = @[@"Me gusta objetivo (ej. 8300)",
+                              @"RT objetivo (ej. 1200)",
+                              @"Comentarios objetivo (ej. 300)"];
+    NSArray* kinds = @[@"likes", @"retweets", @"comments"];
+    for (NSUInteger i = 0; i < [placeholders count]; i++) {
+        NSString* ph = [placeholders objectAtIndex:i];
+        long long cur = [NFBVisualTweaks targetForStatusID:sid
+            kind:[kinds objectAtIndex:i]];
+        [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
+            [tf setPlaceholder:ph];
+            [tf setKeyboardType:UIKeyboardTypeNumberPad];
+            if (cur > 0) [tf setText:[@(cur) stringValue]];
+        }];
+    }
     [a addAction:[UIAlertAction actionWithTitle:@"Guardar"
         style:UIAlertActionStyleDefault handler:^(UIAlertAction* _) {
-            UITextField* likesField = [[a textFields] objectAtIndex:0];
-            UITextField* rtsField = [[a textFields] objectAtIndex:1];
-            done([[likesField text] longLongValue],
-                 [[rtsField text] longLongValue]);
+            NSArray* f = [a textFields];
+            [NFBVisualTweaks setTargetForStatusID:sid
+                likes:[[[f objectAtIndex:0] text] longLongValue]
+                retweets:[[[f objectAtIndex:1] text] longLongValue]
+                comments:[[[f objectAtIndex:2] text] longLongValue]
+                baseLikes:bl baseRetweets:br baseComments:bc];
         }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancelar"
         style:UIAlertActionStyleCancel handler:nil]];
@@ -54,6 +122,7 @@ static void NFBPromptTwoNumbers(NSString* title, void (^done)(long long, long lo
                        highlighted:(BOOL)highlighted {
     id original = %orig;
     if (![BHTSettings boolForKey:@"visual_followers_enabled"]) return original;
+    if (!NFBIsOwnProfile(self)) return original; // solo tu cuenta
     NSString* lab = [label isKindOfClass:[NSString class]] ? label : @"";
     NSString* low = [lab lowercaseString];
     BOOL isFollowers = [low containsString:@"follower"] ||
@@ -101,6 +170,17 @@ static void NFBPromptTwoNumbers(NSString* title, void (^done)(long long, long lo
         kind:@"likes" realCount:real];
     return v >= 0 ? v : real;
 }
+- (long long)replyCount {
+    long long real = %orig;
+    if ([self respondsToSelector:@selector(statusID)]) {
+        TFNTwitterStatus* status = (TFNTwitterStatus*)self;
+        nfbLastStatusID = (long long)[status statusID];
+    }
+    nfbLastComments = real;
+    long long v = [NFBVisualTweaks visualCountForStatusID:nfbLastStatusID
+        kind:@"comments" realCount:real];
+    return v >= 0 ? v : real;
+}
 %end
 
 // Entrada en el menú de los tres puntos del post.
@@ -109,20 +189,18 @@ static void NFBPromptTwoNumbers(NSString* title, void (^done)(long long, long lo
     if (![BHTSettings boolForKey:@"visual_post_growth_enabled"] ||
         nfbLastStatusID == 0)
         return %orig;
-    long long sid = nfbLastStatusID, bl = nfbLastLikes, br = nfbLastRetweets;
+    long long sid = nfbLastStatusID, bl = nfbLastLikes, br = nfbLastRetweets, bc = nfbLastComments;
     id item = [%c(TFNActionItem)
-        actionItemWithTitle:@"Me gusta y RT visuales…"
+        actionItemWithTitle:@"Mg, RT y comentarios visuales…"
                   imageName:@"heart_stroke"
                      action:^{
-                         NFBPromptTwoNumbers(@"Objetivo en 24 horas",
-                             ^(long long likes, long long rts) {
-                                 [NFBVisualTweaks setTargetForStatusID:sid
-                                     likes:likes retweets:rts
-                                     baseLikes:bl baseRetweets:br];
-                             });
+                         NFBPromptTargets(sid, bl, br, bc);
                      }];
     if (!item) return %orig;
-    return %orig([items arrayByAddingObject:item]);
+        // Primero en el menú: sin bajar ni clicar de más.
+    NSMutableArray* newItems = [items mutableCopy] ?: [NSMutableArray array];
+    [newItems insertObject:item atIndex:0];
+    return %orig([newItems copy]);
 }
 %end
 
@@ -154,7 +232,7 @@ static BOOL nfbInBadge = NO;
 - (void)showVisualFollowersPrompt:(id)sender {
     UIAlertController* a = [UIAlertController
         alertControllerWithTitle:@"Seguidores visuales"
-        message:@"Solo visual. Subirán poco a poco durante el día."
+        message:@"Solo visual y solo en tu cuenta. Subirán poco a poco durante el día."
         preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
         [tf setPlaceholder:@"Número base (vacío = los reales)"];
@@ -214,7 +292,7 @@ static BOOL nfbInBadge = NO;
     [pb setString:json];
     UIAlertController* a = [UIAlertController
         alertControllerWithTitle:@"Copia guardada"
-        message:@"Copia de seguidores, me gusta y RT ficticios copiada. Pégala donde quieras guardarla."
+        message:@"Copia de seguidores, me gusta, RT y comentarios ficticios copiada. Pégala donde quieras guardarla."
         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Vale" style:UIAlertActionStyleDefault handler:nil]];
     UIViewController* vc = (UIViewController*)self;
@@ -224,7 +302,7 @@ static BOOL nfbInBadge = NO;
 - (void)importVisualBackup:(id)sender {
     UIAlertController* a = [UIAlertController
         alertControllerWithTitle:@"Restaurar copia"
-        message:@"Pega tu copia JSON de seguidores, me gusta y RT ficticios."
+        message:@"Pega tu copia JSON de seguidores, me gusta, RT y comentarios ficticios."
         preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
         [tf setPlaceholder:@"Pega aquí la copia"];
@@ -246,6 +324,42 @@ static BOOL nfbInBadge = NO;
     [vc presentViewController:a animated:YES completion:nil];
 }
 
+%end
+
+
+// MARK: - Notificaciones falsas visuales (solo locales, en tu pantalla)
+// Tarjeta arriba de Notificaciones con lo que han subido tus contadores
+// ficticios. No se envía nada ni aparece a nadie más.
+%hook T1NotificationsViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    UIViewController* vc = (UIViewController*)self;
+    UIView* old = [[vc view] viewWithTag:987654];
+    [old removeFromSuperview];
+    if (![BHTSettings boolForKey:@"visual_fake_notifications_enabled"]) return;
+    NSArray* lines = [NFBVisualTweaks fakeNotificationLines];
+    if (![lines count]) return;
+    UITextView* card = [[UITextView alloc] initWithFrame:CGRectZero];
+    [card setTag:987654];
+    [card setEditable:NO];
+    [card setScrollEnabled:YES];
+    [card setFont:[UIFont systemFontOfSize:14]];
+    [card setText:[@"Notificaciones visuales (solo tú)\n"
+        stringByAppendingString:[lines componentsJoinedByString:@"\n"]]];
+    [card setBackgroundColor:[UIColor secondarySystemBackgroundColor]];
+    [card setTextColor:[UIColor labelColor]];
+    [[card layer] setCornerRadius:14];
+    [card setTranslatesAutoresizingMaskIntoConstraints:NO];
+    [[vc view] addSubview:card];
+    UILayoutGuide* safe = [[vc view] safeAreaLayoutGuide];
+    CGFloat height = MIN(52 + [lines count] * 20, 190);
+    [NSLayoutConstraint activateConstraints:@[
+        [[card leadingAnchor] constraintEqualToAnchor:[safe leadingAnchor] constant:12],
+        [[card trailingAnchor] constraintEqualToAnchor:[safe trailingAnchor] constant:-12],
+        [[card topAnchor] constraintEqualToAnchor:[safe topAnchor] constant:8],
+        [[card heightAnchor] constraintEqualToConstant:height]
+    ]];
+}
 %end
 
 // MARK: - Bajar botones superiores (atrás/ajustes/foto, sin pisarse)

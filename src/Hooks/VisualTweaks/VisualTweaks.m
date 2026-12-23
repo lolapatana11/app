@@ -36,14 +36,18 @@ static NSString* const kPostTargets = @"visual_post_targets";
 + (void)setTargetForStatusID:(long long)statusID
                        likes:(long long)likes
                     retweets:(long long)retweets
+                    comments:(long long)comments
                    baseLikes:(long long)baseLikes
-                 baseRetweets:(long long)baseRetweets {
+                 baseRetweets:(long long)baseRetweets
+                baseComments:(long long)baseComments {
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSMutableDictionary* all = [[d dictionaryForKey:kPostTargets] mutableCopy]
         ?: [NSMutableDictionary dictionary];
     [all setObject:@{
         @"likes" : @(likes), @"retweets" : @(retweets),
+        @"comments" : @(comments),
         @"baseLikes" : @(baseLikes), @"baseRetweets" : @(baseRetweets),
+        @"baseComments" : @(baseComments),
         @"start" : @([[NSDate date] timeIntervalSince1970])
     } forKey:[@(statusID) stringValue]];
     [d setObject:all forKey:kPostTargets];
@@ -59,7 +63,8 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSNumber* targetNumber = [e objectForKey:kind];
     long long target = [targetNumber longLongValue];
     if (target <= 0) return -1;
-    NSString* baseKey = [kind isEqualToString:@"likes"] ? @"baseLikes" : @"baseRetweets";
+    NSString* baseKey = [kind isEqualToString:@"likes"] ? @"baseLikes"
+        : ([kind isEqualToString:@"comments"] ? @"baseComments" : @"baseRetweets");
     NSNumber* baseNumber = [e objectForKey:baseKey];
     long long base = [baseNumber longLongValue];
     NSNumber* startNumber = [e objectForKey:@"start"];
@@ -69,17 +74,68 @@ static NSString* const kPostTargets = @"visual_post_targets";
     return MAX(shown, realCount);
 }
 
++ (long long)targetForStatusID:(long long)statusID kind:(NSString*)kind {
+    NSDictionary* all = [[NSUserDefaults standardUserDefaults]
+        dictionaryForKey:kPostTargets];
+    NSDictionary* e = [all objectForKey:[@(statusID) stringValue]];
+    if (![e isKindOfClass:[NSDictionary class]]) return 0;
+    NSNumber* n = [e objectForKey:kind];
+    return [n longLongValue];
+}
+
 + (NSString*)formattedCount:(long long)count {
     NSNumberFormatter* f = [[NSNumberFormatter alloc] init];
     [f setNumberStyle:NSNumberFormatterDecimalStyle];
     return [f stringFromNumber:@(count)] ?: [@(count) stringValue];
 }
+
++ (NSArray*)fakeNotificationLines {
+    NSMutableArray* lines = [NSMutableArray array];
+    if ([BHTSettings boolForKey:@"visual_followers_enabled"]) {
+        long long perDay = [BHTSettings integerForKey:@"visual_followers_per_day"];
+        NSDate* start = [[NSUserDefaults standardUserDefaults] objectForKey:kFollowersStart];
+        if (perDay > 0 && [start isKindOfClass:[NSDate class]]) {
+            double days = [[NSDate date] timeIntervalSinceDate:start] / 86400.0;
+            if (days < 0) days = 0;
+            long long gained = (long long)llround(perDay *
+                (floor(days) + [self growthCurve:days - floor(days)]));
+            if (gained > 0)
+                [lines addObject:[NSString stringWithFormat:
+                    @"👤 +%lld seguidores visuales", gained]];
+        }
+    }
+    NSDictionary* all = [[NSUserDefaults standardUserDefaults]
+        dictionaryForKey:kPostTargets];
+    NSArray* kinds = @[@"likes", @"retweets", @"comments"];
+    NSArray* icons = @[@"♥", @"↻", @"💬"];
+    NSArray* names = @[@"me gusta", @"RT", @"comentarios"];
+    for (NSString* sid in [all allKeys]) {
+        NSDictionary* e = [all objectForKey:sid];
+        if (![e isKindOfClass:[NSDictionary class]]) continue;
+        for (NSUInteger i = 0; i < [kinds count]; i++) {
+            NSString* kind = [kinds objectAtIndex:i];
+            long long target = [[e objectForKey:kind] longLongValue];
+            if (target <= 0) continue;
+            long long shown = [self visualCountForStatusID:[sid longLongValue]
+                kind:kind realCount:0];
+            NSString* baseKey = [kind isEqualToString:@"likes"] ? @"baseLikes"
+                : ([kind isEqualToString:@"comments"] ? @"baseComments" : @"baseRetweets");
+            long long gained = shown - [[e objectForKey:baseKey] longLongValue];
+            if (gained > 0)
+                [lines addObject:[NSString stringWithFormat:@"%@ +%lld %@ visuales en tu post",
+                    [icons objectAtIndex:i], gained, [names objectAtIndex:i]]];
+        }
+        if ([lines count] >= 12) break;
+    }
+    return [lines copy];
+}
+
 + (NSString*)exportBackupJSON {
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSMutableDictionary* out = [NSMutableDictionary dictionary];
-    [out setObject:@1 forKey:@"version"];
+    [out setObject:@2 forKey:@"version"];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled"];
     for (NSString* k in keys) {
@@ -103,7 +159,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSDictionary* in = (NSDictionary*)obj;
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled"];
     for (NSString* k in keys) {
