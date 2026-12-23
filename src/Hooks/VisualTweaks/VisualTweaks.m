@@ -190,7 +190,7 @@ static NSString* const kPostsPausedAt = @"visual_posts_paused_at";
     NSMutableDictionary* out = [NSMutableDictionary dictionary];
     [out setObject:@4 forKey:@"version"];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
         @"lower_top_buttons_offset",@"duo_aspect_enabled"];
@@ -215,7 +215,7 @@ static NSString* const kPostsPausedAt = @"visual_posts_paused_at";
     NSDictionary* in = (NSDictionary*)obj;
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
         @"lower_top_buttons_offset",@"duo_aspect_enabled"];
