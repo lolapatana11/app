@@ -328,6 +328,21 @@ static NSString* NFBFollowersSourceText(UIView* view, NSString* current) {
 %end
 
 // MARK: - Me gusta / RT repartidos en 24 h
+// Modo aleatorio: solo en TUS posts (autor = cuenta actual). Si no se
+// puede identificar el autor, no se sortea nada.
+static BOOL NFBStatusIsOwn(id status) {
+    id account = NFBCurrentAccount();
+    if (!account || !status) return NO;
+    return NFBObjectMatchesAccount(status, NFBUserIDOf(account),
+                                   NFBUsernameOf(account), 3);
+}
+static void NFBEnsureRandom(id status, long long sid,
+                            long long bl, long long br, long long bc) {
+    if (![BHTSettings boolForKey:@"visual_random_post_enabled"]) return;
+    if (!NFBStatusIsOwn(status)) return;
+    [NFBVisualTweaks ensureRandomTargetForStatusID:sid
+        baseLikes:bl baseRetweets:br baseComments:bc];
+}
 %hook TFNTwitterStatus
 - (long long)retweetCount {
     long long real = %orig;
@@ -336,6 +351,7 @@ static NSString* NFBFollowersSourceText(UIView* view, NSString* current) {
         nfbLastStatusID = (long long)[status statusID];
     }
     nfbLastRetweets = real;
+    NFBEnsureRandom(self, nfbLastStatusID, nfbLastLikes, nfbLastRetweets, nfbLastComments);
     long long v = [NFBVisualTweaks visualCountForStatusID:nfbLastStatusID
         kind:@"retweets" realCount:real];
     return v >= 0 ? v : real;
@@ -347,6 +363,7 @@ static NSString* NFBFollowersSourceText(UIView* view, NSString* current) {
         nfbLastStatusID = (long long)[status statusID];
     }
     nfbLastLikes = real;
+    NFBEnsureRandom(self, nfbLastStatusID, nfbLastLikes, nfbLastRetweets, nfbLastComments);
     long long v = [NFBVisualTweaks visualCountForStatusID:nfbLastStatusID
         kind:@"likes" realCount:real];
     return v >= 0 ? v : real;
@@ -358,6 +375,7 @@ static NSString* NFBFollowersSourceText(UIView* view, NSString* current) {
         nfbLastStatusID = (long long)[status statusID];
     }
     nfbLastComments = real;
+    NFBEnsureRandom(self, nfbLastStatusID, nfbLastLikes, nfbLastRetweets, nfbLastComments);
     long long v = [NFBVisualTweaks visualCountForStatusID:nfbLastStatusID
         kind:@"comments" realCount:real];
     return v >= 0 ? v : real;

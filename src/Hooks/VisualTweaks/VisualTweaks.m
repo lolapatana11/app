@@ -74,6 +74,55 @@ static NSString* const kPostTargets = @"visual_post_targets";
     return MAX(shown, realCount);
 }
 
++ (long long)randomBetween:(long long)low high:(long long)high {
+    if (high <= low) return low;
+    return low + (long long)arc4random_uniform((uint32_t)MIN(high - low, 2000000000LL));
+}
+// Referencia: seguidores ficticios elegidos (base + subida acumulada).
+// Sin base puesta, usa 1000 como suelo para no desproporcionar.
++ (long long)visualFollowersReference {
+    long long ref = [self visualFollowersWithRealCount:0];
+    long long base = [BHTSettings integerForKey:@"visual_followers_base"];
+    if (base > ref) ref = base;
+    if (ref < 1000) ref = 1000;
+    return ref;
+}
++ (void)ensureRandomTargetForStatusID:(long long)statusID
+                            baseLikes:(long long)baseLikes
+                          baseRetweets:(long long)baseRetweets
+                         baseComments:(long long)baseComments {
+    if (statusID == 0) return;
+    if (![BHTSettings boolForKey:@"visual_random_post_enabled"]) return;
+    NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary* all = [[d dictionaryForKey:kPostTargets] mutableCopy]
+        ?: [NSMutableDictionary dictionary];
+    NSString* key = [@(statusID) stringValue];
+    NSDictionary* existing = [all objectForKey:key];
+    if ([existing isKindOfClass:[NSDictionary class]]) return; // manual o ya sorteado
+    long long followers = [self visualFollowersReference];
+    // Proporcional y razonable: mg 2-12% de seguidores, RT 0,2-2%,
+    // comentarios 0,1-1%. Nunca por debajo de lo real ya conseguido.
+    long long likes = [self randomBetween:followers * 2 / 100
+                                     high:followers * 12 / 100];
+    long long retweets = [self randomBetween:followers * 2 / 1000
+                                        high:followers * 2 / 100];
+    long long comments = [self randomBetween:followers / 1000
+                                        high:followers / 100];
+    if (likes < baseLikes) likes = baseLikes + [self randomBetween:1 high:MAX(2, followers / 100)];
+    if (retweets < baseRetweets) retweets = baseRetweets + [self randomBetween:0 high:MAX(2, followers / 500)];
+    if (comments < baseComments) comments = baseComments + [self randomBetween:0 high:MAX(2, followers / 1000)];
+    [all setObject:@{
+        @"likes" : @(likes), @"retweets" : @(retweets),
+        @"comments" : @(comments),
+        @"baseLikes" : @(baseLikes), @"baseRetweets" : @(baseRetweets),
+        @"baseComments" : @(baseComments),
+        @"random" : @YES,
+        @"followersRef" : @(followers),
+        @"start" : @([[NSDate date] timeIntervalSince1970])
+    } forKey:key];
+    [d setObject:all forKey:kPostTargets];
+}
+
 + (long long)targetForStatusID:(long long)statusID kind:(NSString*)kind {
     NSDictionary* all = [[NSUserDefaults standardUserDefaults]
         dictionaryForKey:kPostTargets];
@@ -133,9 +182,9 @@ static NSString* const kPostTargets = @"visual_post_targets";
 + (NSString*)exportBackupJSON {
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSMutableDictionary* out = [NSMutableDictionary dictionary];
-    [out setObject:@2 forKey:@"version"];
+    [out setObject:@3 forKey:@"version"];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled"];
     for (NSString* k in keys) {
@@ -159,7 +208,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSDictionary* in = (NSDictionary*)obj;
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled"];
     for (NSString* k in keys) {

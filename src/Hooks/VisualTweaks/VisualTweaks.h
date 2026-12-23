@@ -16,6 +16,12 @@
                  baseRetweets:(long long)baseRetweets
                 baseComments:(long long)baseComments;
 + (long long)targetForStatusID:(long long)statusID kind:(NSString*)kind;
+// Modo aleatorio: crea (una sola vez, persistido) objetivos proporcionales
+// a los seguidores ficticios elegidos. No pisa objetivos manuales.
++ (void)ensureRandomTargetForStatusID:(long long)statusID
+                            baseLikes:(long long)baseLikes
+                          baseRetweets:(long long)baseRetweets
+                         baseComments:(long long)baseComments;
 + (NSString*)formattedCount:(long long)count;
 + (NSArray*)fakeNotificationLines;
 // Copia de seguridad JSON de seguidores/me gusta/RT/comentarios ficticios.
