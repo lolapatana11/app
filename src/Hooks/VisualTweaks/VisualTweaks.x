@@ -3,6 +3,7 @@
 #import "../../Core/BHTSettings.h"
 #import "../../Core/BHTBundle.h"
 #import <objc/runtime.h>
+#include <math.h>
 #import "../../Headers/T1Headers.h"
 
 static long long nfbLastStatusID = 0;
@@ -114,6 +115,186 @@ static void NFBPromptTargets(long long sid, long long bl, long long br, long lon
     [NFBTopVC() presentViewController:a animated:YES completion:nil];
 }
 
+
+// MARK: - Seguidores en barra lateral / drawer
+// El drawer no usa T1ProfileFriendsFollowingViewModel: pinta el contador
+// en una UILabel/TFNAttributedTextView suelta, por eso salían los reales.
+// Solo se toca si el contenedor cercano muestra TU @ (y ningún otro @),
+// así no se le suben los seguidores a otra cuenta del selector.
+static char NFBFollowersOriginalKey;
+static char NFBFollowersRewrittenKey;
+static BOOL nfbRewritingFollowers = NO;
+
+static NSString* NFBOwnUsername(void) {
+    NSString* name = NFBUsernameOf(NFBCurrentAccount());
+    if ([name length]) return name;
+    NSString* stored = [[NSUserDefaults standardUserDefaults]
+        stringForKey:@"visual_verified_username"];
+    if ([stored length])
+        return [[stored stringByReplacingOccurrencesOfString:@"@" withString:@""]
+            lowercaseString];
+    return nil;
+}
+static long long NFBParseCountToken(NSString* token) {
+    NSString* t = [[token lowercaseString]
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    double mult = 1;
+    if ([t hasSuffix:@"mil"]) { mult = 1000; t = [t substringToIndex:[t length] - 3]; }
+    else if ([t hasSuffix:@"k"]) { mult = 1000; t = [t substringToIndex:[t length] - 1]; }
+    else if ([t hasSuffix:@"m"]) { mult = 1000000; t = [t substringToIndex:[t length] - 1]; }
+    else if ([t hasSuffix:@"b"]) { mult = 1000000000; t = [t substringToIndex:[t length] - 1]; }
+    t = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if (mult > 1) {
+        t = [t stringByReplacingOccurrencesOfString:@"," withString:@"."];
+        return (long long)llround([t doubleValue] * mult);
+    }
+    t = [t stringByReplacingOccurrencesOfString:@"." withString:@""];
+    t = [t stringByReplacingOccurrencesOfString:@"," withString:@""];
+    return [t longLongValue];
+}
+static NSString* NFBTextOfView(UIView* view) {
+    if ([view isKindOfClass:[UILabel class]]) return [(UILabel*)view text];
+    if ([view isKindOfClass:[UITextView class]]) return [(UITextView*)view text];
+    if ([view respondsToSelector:@selector(textModel)]) {
+        id model = ((id (*)(id, SEL))objc_msgSend)(view, @selector(textModel));
+        if ([model respondsToSelector:@selector(attributedString)]) {
+            id attr = ((id (*)(id, SEL))objc_msgSend)(model,
+                @selector(attributedString));
+            if ([attr isKindOfClass:[NSAttributedString class]])
+                return [(NSAttributedString*)attr string];
+        }
+    }
+    if ([view respondsToSelector:@selector(attributedText)]) {
+        id attr = ((id (*)(id, SEL))objc_msgSend)(view, @selector(attributedText));
+        if ([attr isKindOfClass:[NSAttributedString class]])
+            return [(NSAttributedString*)attr string];
+    }
+    return [view accessibilityLabel];
+}
+static void NFBCollectTreeText(UIView* view, NSMutableString* out,
+                               int depth, int* budget) {
+    if (!view || depth < 0 || *budget <= 0) return;
+    (*budget)--;
+    NSString* text = NFBTextOfView(view);
+    if ([text length]) { [out appendString:@" "]; [out appendString:text]; }
+    NSString* aid = [view accessibilityIdentifier];
+    if ([aid length]) { [out appendString:@" "]; [out appendString:aid]; }
+    for (UIView* sub in [view subviews])
+        NFBCollectTreeText(sub, out, depth - 1, budget);
+}
+static NSString* NFBTreeText(UIView* view) {
+    NSMutableString* out = [NSMutableString string];
+    int budget = 250;
+    NFBCollectTreeText(view, out, 6, &budget);
+    return out;
+}
+static BOOL NFBContainerIsOwnAccount(UIView* view) {
+    NSString* own = NFBOwnUsername();
+    if (![own length] || !view) return NO;
+    UIView* ancestor = view;
+    for (int i = 0; i < 7 && ancestor; i++) {
+        NSString* tree = [NFBTreeText(ancestor) lowercaseString];
+        NSRegularExpression* re = [NSRegularExpression
+            regularExpressionWithPattern:@"@([a-z0-9_]{1,30})"
+            options:0 error:nil];
+        NSMutableSet* handles = [NSMutableSet set];
+        for (NSTextCheckingResult* m in
+             [re matchesInString:tree options:0
+                           range:NSMakeRange(0, [tree length])])
+            [handles addObject:[tree substringWithRange:[m rangeAtIndex:1]]];
+        if ([handles containsObject:own] && [handles count] == 1) return YES;
+        if ([handles count] > 1) return NO; // selector con varias cuentas
+        ancestor = [ancestor superview];
+    }
+    return NO;
+}
+static BOOL NFBTextHasFollowersWord(NSString* text) {
+    NSString* low = [text lowercaseString];
+    return [low containsString:@"follower"] ||
+           [low containsString:@"seguidor"];
+}
+// Devuelve el número visual a mostrar, o -1 si este texto no es tu contador.
+static long long NFBVisualFollowersShown(UIView* view, NSString* text) {
+    if (![BHTSettings boolForKey:@"visual_followers_enabled"]) return -1;
+    if (![text length] || [text length] > 120) return -1;
+    NSString* low = [text lowercaseString];
+    long long real = -1;
+    if (NFBTextHasFollowersWord(text)) {
+        NSRegularExpression* re = [NSRegularExpression
+            regularExpressionWithPattern:
+                @"([0-9][0-9.,]*\\s*(?:mil|[kmb])?)\\s+(?:followers?|seguidores|seguidor)\\b"
+            options:NSRegularExpressionCaseInsensitive error:nil];
+        NSTextCheckingResult* m = [re firstMatchInString:text options:0
+            range:NSMakeRange(0, [text length])];
+        if (!m) return -1;
+        real = NFBParseCountToken([text substringWithRange:[m rangeAtIndex:1]]);
+    } else {
+        // Contador suelto: número solo, con "Seguidores" en una vista hermana
+        // y sin "Siguiendo" en ese mismo contenedor (si no, es ambiguo).
+        NSString* trimmed = [text stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSRegularExpression* pure = [NSRegularExpression
+            regularExpressionWithPattern:@"^[0-9][0-9.,]*\\s*(?:mil|[kmb])?$"
+            options:NSRegularExpressionCaseInsensitive error:nil];
+        if (![pure firstMatchInString:trimmed options:0
+                                range:NSMakeRange(0, [trimmed length])])
+            return -1;
+        UIView* parent = [view superview];
+        if (!parent) return -1;
+        NSString* tree = [NFBTreeText(parent) lowercaseString];
+        if (!NFBTextHasFollowersWord(tree) ||
+            [tree containsString:@"following"] ||
+            [tree containsString:@"siguiendo"])
+            return -1;
+        real = NFBParseCountToken(trimmed);
+    }
+    (void)low;
+    if (real < 0 || !NFBContainerIsOwnAccount(view)) return -1;
+    return [NFBVisualTweaks visualFollowersWithRealCount:real];
+}
+static NSAttributedString* NFBReplaceFollowersNumber(
+        NSAttributedString* attr, long long shown) {
+    NSString* text = [attr string];
+    NSString* formatted = [NFBVisualTweaks formattedCount:shown];
+    NSMutableAttributedString* out = [attr mutableCopy];
+    if (NFBTextHasFollowersWord(text)) {
+        NSRegularExpression* re = [NSRegularExpression
+            regularExpressionWithPattern:
+                @"([0-9][0-9.,]*\\s*(?:mil|[kmb])?)(\\s+(?:followers?|seguidores|seguidor)\\b)"
+            options:NSRegularExpressionCaseInsensitive error:nil];
+        NSTextCheckingResult* m = [re firstMatchInString:text options:0
+            range:NSMakeRange(0, [text length])];
+        if (!m) return attr;
+        [out replaceCharactersInRange:[m rangeAtIndex:1] withString:formatted];
+    } else {
+        NSRegularExpression* re = [NSRegularExpression
+            regularExpressionWithPattern:@"[0-9][0-9.,]*\\s*(?:mil|[kmb])?"
+            options:NSRegularExpressionCaseInsensitive error:nil];
+        NSTextCheckingResult* m = [re firstMatchInString:text options:0
+            range:NSMakeRange(0, [text length])];
+        if (!m) return attr;
+        [out replaceCharactersInRange:[m range] withString:formatted];
+    }
+    return [out copy];
+}
+static void NFBRememberFollowersRewrite(UIView* view, NSString* original,
+                                        NSString* rewritten) {
+    objc_setAssociatedObject(view, &NFBFollowersOriginalKey, original,
+        OBJC_ASSOCIATION_COPY_NONATOMIC);
+    objc_setAssociatedObject(view, &NFBFollowersRewrittenKey, rewritten,
+        OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+static NSString* NFBFollowersSourceText(UIView* view, NSString* current) {
+    NSString* rewritten = objc_getAssociatedObject(view,
+        &NFBFollowersRewrittenKey);
+    NSString* original = objc_getAssociatedObject(view,
+        &NFBFollowersOriginalKey);
+    if ([rewritten length] && [current isEqualToString:rewritten] &&
+        [original length])
+        return original;
+    return current;
+}
+
 // MARK: - Seguidores visuales (suben poco a poco cada día)
 %hook T1ProfileFriendsFollowingViewModel
 - (id)_t1_followCountTextWithLabel:(id)label
@@ -204,10 +385,27 @@ static void NFBPromptTargets(long long sid, long long bl, long long br, long lon
 }
 %end
 
-// MARK: - Verificación visual (insignia junto a tu @)
+// MARK: - Verificación visual (insignia junto a tu @) + seguidores en drawer
 static BOOL nfbInBadge = NO;
 %hook UILabel
 - (void)setText:(NSString*)text {
+    UILabel* label = (UILabel*)self;
+    if (!nfbRewritingFollowers && [text length]) {
+        NSString* source = NFBFollowersSourceText(label, text);
+        long long shown = NFBVisualFollowersShown(label, source);
+        if (shown >= 0) {
+            NSAttributedString* attr = [[NSAttributedString alloc]
+                initWithString:source];
+            NSString* rewritten = [NFBReplaceFollowersNumber(attr, shown) string];
+            if (![rewritten isEqualToString:text]) {
+                NFBRememberFollowersRewrite(label, source, rewritten);
+                nfbRewritingFollowers = YES;
+                %orig(rewritten);
+                nfbRewritingFollowers = NO;
+                return;
+            }
+        }
+    }
     if (nfbInBadge || ![BHTSettings boolForKey:@"visual_verified_enabled"]) {
         %orig; return;
     }
@@ -223,6 +421,80 @@ static BOOL nfbInBadge = NO;
         return;
     }
     %orig;
+}
+- (void)setAttributedText:(NSAttributedString*)text {
+    UILabel* label = (UILabel*)self;
+    if (!nfbRewritingFollowers && text && [[text string] length]) {
+        NSString* source = NFBFollowersSourceText(label, [text string]);
+        long long shown = NFBVisualFollowersShown(label, source);
+        if (shown >= 0) {
+            NSAttributedString* rewritten =
+                NFBReplaceFollowersNumber(text, shown);
+            if (![[rewritten string] isEqualToString:[text string]]) {
+                NFBRememberFollowersRewrite(label, source, [rewritten string]);
+                nfbRewritingFollowers = YES;
+                %orig(rewritten);
+                nfbRewritingFollowers = NO;
+                return;
+            }
+        }
+    }
+    %orig;
+}
+- (void)didMoveToWindow {
+    %orig;
+    UILabel* label = (UILabel*)self;
+    // Al entrar en pantalla ya existe la jerarquía del drawer con tu @.
+    if ([label window] && [[label text] length] && !nfbRewritingFollowers)
+        [label setText:[label text]];
+}
+%end
+
+// El drawer también puede pintar el contador con TFNAttributedTextView.
+%hook TFNAttributedTextView
+- (void)setTextModel:(id)model {
+    UIView* view = (UIView*)self;
+    if (!nfbRewritingFollowers && model &&
+        [model respondsToSelector:@selector(attributedString)]) {
+        id attr = ((id (*)(id, SEL))objc_msgSend)(model,
+            @selector(attributedString));
+        if ([attr isKindOfClass:[NSAttributedString class]]) {
+            NSString* source = NFBFollowersSourceText(view,
+                [(NSAttributedString*)attr string]);
+            long long shown = NFBVisualFollowersShown(view, source);
+            if (shown >= 0) {
+                NSAttributedString* rewritten =
+                    NFBReplaceFollowersNumber(attr, shown);
+                if (![[rewritten string]
+                        isEqualToString:[(NSAttributedString*)attr string]]) {
+                    NFBRememberFollowersRewrite(view, source,
+                        [rewritten string]);
+                    Class modelClass = objc_getClass("TFNAttributedTextModel");
+                    id newModel = modelClass
+                        ? [[modelClass alloc]
+                              initWithAttributedString:[rewritten mutableCopy]]
+                        : nil;
+                    if (newModel) {
+                        nfbRewritingFollowers = YES;
+                        %orig(newModel);
+                        nfbRewritingFollowers = NO;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    %orig;
+}
+- (void)didMoveToWindow {
+    %orig;
+    UIView* view = (UIView*)self;
+    if ([view window] && !nfbRewritingFollowers &&
+        [view respondsToSelector:@selector(textModel)]) {
+        id model = ((id (*)(id, SEL))objc_msgSend)(view, @selector(textModel));
+        if (model) [view performSelector:@selector(setTextModel:)
+                              withObject:model];
+    }
 }
 %end
 
