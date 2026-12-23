@@ -534,6 +534,12 @@ static NSDictionary<NSString*, NSDictionary*>* BHTSettingsPages(void) {
                       @"type": @"toggle"},
                     @{
                         @"type": @"compactButton",
+                        @"key": @"lower_top_buttons_config",
+                        @"titleKey": @"LOWER_TOP_BUTTONS_CONFIG_TITLE",
+                        @"action": @"showLowerTopButtonsPrompt:"
+                    },
+                    @{
+                        @"type": @"compactButton",
                         @"key": @"visual_backup_export",
                         @"titleKey": @"VISUAL_BACKUP_EXPORT_TITLE",
                         @"action": @"exportVisualBackup:"
