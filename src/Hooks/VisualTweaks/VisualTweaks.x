@@ -950,10 +950,55 @@ static void NFBApplyDuoInsets(UIViewController* vc) {
         [win addGestureRecognizer:escape];
     }
 }
+// Pantallas que no se adaptan al hueco de la franja (p. ej. info de un
+// chat: fila Perfil/Llamar/Video/Más): la fila se maqueta a ancho
+// completo, centrada en el contenedor estrechado por la franja, y se
+// corta por izquierda Y derecha. Solo se encaja una vista si desborda
+// por los dos lados a la vez, es una fila baja y sin transform: se le
+// da el ancho visible y se alinea a la izquierda. Nada de escalar ni
+// mover botones/foto/banner (guardias de perfil incluidas) y sin
+// tocar la raíz, donde la píldora vive.
+static void NFBFitOverflowingRows(UIViewController* vc) {
+    if (![BHTSettings boolForKey:@"vertical_tab_rail"]) return;
+    UIView* root = [vc view];
+    UIWindow* win = [root window];
+    if (!win || [win rootViewController] == vc) return;
+    CGFloat visibleWidth = CGRectGetWidth([root bounds]);
+    if (visibleWidth <= 0) return;
+    NSMutableArray* pending = [NSMutableArray arrayWithObject:root];
+    NSUInteger budget = 1500;
+    while ([pending count] && budget > 0) {
+        UIView* view = [pending lastObject];
+        [pending removeLastObject];
+        budget--;
+        [pending addObjectsFromArray:[view subviews]];
+        if (view == root || ![view superview]) continue;
+        if (!CGAffineTransformIsIdentity([view transform]) ||
+            !CGAffineTransformIsIdentity([[view superview] transform]))
+            continue;
+        CGRect frame = [view convertRect:[view bounds] toView:root];
+        CGFloat width = CGRectGetWidth(frame);
+        CGFloat height = CGRectGetHeight(frame);
+        if (height < 20 || height > 180) continue;
+        if (width <= visibleWidth + 4 || width > visibleWidth + 160)
+            continue;
+        if (CGRectGetMinX(frame) >= -4 ||
+            CGRectGetMaxX(frame) <= visibleWidth + 4)
+            continue; // solo si se corta por ambos lados
+        if (NFBIsProfileHeaderChrome(view)) continue;
+        CGRect newFrame = [view frame];
+        newFrame.origin.x -= CGRectGetMinX(frame);
+        newFrame.size.width = visibleWidth;
+        if (fabs(newFrame.origin.x - [view frame].origin.x) > 1 ||
+            fabs(newFrame.size.width - [view frame].size.width) > 1)
+            [view setFrame:newFrame];
+    }
+}
 %hook UIViewController
 - (void)viewDidLayoutSubviews {
     %orig;
     NFBApplyDuoInsets((UIViewController*)self);
+    NFBFitOverflowingRows((UIViewController*)self);
 }
 %end
 
