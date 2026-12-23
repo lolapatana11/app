@@ -950,19 +950,38 @@ static void NFBApplyDuoInsets(UIViewController* vc) {
         [win addGestureRecognizer:escape];
     }
 }
-// Pantallas a pantalla completa que no respetan la zona Duo (p. ej. info
-// de un chat): el VC presentado puede ocupar todo el ancho y su fila
-// Perfil/Llamar/Video/Más se maqueta para pantalla completa, cortándose
-// por ambos lados dentro de la zona Duo. El arreglo anterior comparaba
-// contra bounds (ancho completo), así que nunca se disparaba: la fila
-// desborda la zona Duo (safe area), no la pantalla. Ahora se compara
-// contra safeAreaLayoutGuide.layoutFrame, que es la zona Duo real.
-// Además, un modal fullscreen sin inset derecho de franja recibe el
-// mismo inset que la raíz, para que toda la pantalla viva en la zona
-// Duo. Si ya lo tiene (la tarjeta del chat ya se adaptaba), no se toca:
-// nada de doble estrechamiento. Sin tocar raíz/píldora/botones.
+// Info de chat (perfil dentro del chat: fotos, alias...): la fila
+// Perfil/Llamar/Video/Más se maqueta a ancho completo y se corta por
+// ambos lados dentro de la zona Duo.
+//
+// FREEZE de v9 (causa probable, corregida aquí): la versión anterior
+// hacía setFrame sobre esa fila desde viewDidLayoutSubviews, en cada
+// layout y recorriendo hasta 1500 vistas. La fila la manda AutoLayout:
+// al siguiente pase X la devolvía a su sitio, nosotros la volvíamos a
+// poner, y ese ping-pong de layout saturaba el hilo principal a los
+// pocos segundos (freeze, cerrar, y otra vez) sin que la fila se
+// quedara encajada. Lo mismo podía pasar con el inset del modal si X
+// lo reseteaba en cada layout.
+//
+// Ahora, conservador e idempotente:
+//  - Nada de setFrame ni de pelear con AutoLayout. La fila se encaja
+//    con un transform de escala uniforme (los círculos no se deforman)
+//    centrado en la zona Duo. Un transform no dispara layout, así que
+//    no puede crear bucle.
+//  - Una sola vez por fila (marca asociada): si X resetea el transform,
+//    no se reaplica ni se pelea.
+//  - El barrido está acotado: solo pantallas de chat/mensajes o
+//    modales, máximo 800 vistas y máximo 8 pasadas por pantalla y
+//    tamaño; en cuanto la fila queda encajada no se vuelve a recorrer.
+//  - El inset del modal fullscreen se pone una sola vez por VC y solo
+//    si falta (sin doble estrechamiento: la tarjeta ya se adaptaba).
+// Sin tocar raíz/píldora/botones ni foto/banner.
+static char nfbDuoInsetDoneKey;
+static char nfbChatRowScanKey;
+static char nfbChatRowFixedKey;
 static void NFBConstrainPresentedToDuoZone(UIViewController* vc) {
     if (![BHTSettings boolForKey:@"vertical_tab_rail"]) return;
+    if (objc_getAssociatedObject(vc, &nfbDuoInsetDoneKey)) return;
     UIView* root = [vc view];
     UIWindow* win = [root window];
     if (!win || [win rootViewController] == vc) return;
@@ -972,9 +991,13 @@ static void NFBConstrainPresentedToDuoZone(UIViewController* vc) {
         style != UIModalPresentationOverFullScreen) return;
     CGFloat strip = [[[win rootViewController] view] safeAreaInsets].right;
     if (strip <= 20) return;
+    // Una vez y ya: aunque X resetee el inset, no se vuelve a poner
+    // (ponerlo en cada layout es un bucle de relayout).
+    objc_setAssociatedObject(vc, &nfbDuoInsetDoneKey, @YES,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if ([root safeAreaInsets].right >= strip - 4) return; // ya en zona Duo
     UIEdgeInsets cur = [vc additionalSafeAreaInsets];
-    if (fabs(cur.right - strip) > 1) {
+    if (cur.right < strip - 1) {
         cur.right = strip;
         [vc setAdditionalSafeAreaInsets:cur];
     }
@@ -991,26 +1014,47 @@ static BOOL NFBIsChatActionRow(UIView* view) {
     if ([tree containsString:@"más"] || [tree containsString:@"more"]) hits++;
     return hits >= 3;
 }
-static void NFBFitOverflowingRows(UIViewController* vc) {
+static void NFBFitChatActionRow(UIViewController* vc) {
     if (![BHTSettings boolForKey:@"vertical_tab_rail"]) return;
     UIView* root = [vc view];
     UIWindow* win = [root window];
     if (!win || [win rootViewController] == vc) return;
-    // Solo pantallas de chat/mensajes o modales: no recorrer el timeline
-    // en cada layout (eso sí podría dar tirones).
+    // Solo pantallas de chat/mensajes o modales: no recorrer el timeline.
     NSString* vcCls = NSStringFromClass([vc class]);
     if (![vc presentingViewController] &&
         ![vcCls containsString:@"Message"] &&
         ![vcCls containsString:@"Chat"] &&
         ![vcCls containsString:@"Conversation"] &&
         ![vcCls containsString:@"DirectMessage"]) return;
+    CGFloat boundsWidth = CGRectGetWidth([root bounds]);
+    CGFloat strip = [[[win rootViewController] view] safeAreaInsets].right;
+    if (boundsWidth <= 0 || strip <= 20) return;
+    // Zona Duo: el safe area si ya la respeta; si esta pantalla ocupa
+    // todo el ancho (push sin inset de franja), la zona es la pantalla
+    // menos la franja. Sin doble estrechamiento: solo se usa para
+    // centrar/escalar la fila, no se añade ningún inset nuevo aquí.
     CGRect visible = [[root safeAreaLayoutGuide] layoutFrame];
+    if (CGRectGetWidth(visible) >= boundsWidth - 20)
+        visible = CGRectMake(0, 0, boundsWidth - strip,
+                             CGRectGetHeight([root bounds]));
     CGFloat visibleWidth = CGRectGetWidth(visible);
     if (visibleWidth <= 0) return;
-    // Solo si hay franja: la zona visible es más estrecha que la pantalla.
-    if (visibleWidth >= CGRectGetWidth([root bounds]) - 20) return;
+    // Acotado: máximo 8 barridos por pantalla y tamaño. La fila puede
+    // tardar unos layouts en aparecer; pasado eso, no se insiste.
+    NSString* scanSig = [NSString stringWithFormat:@"%.0fx%.0f",
+        boundsWidth, CGRectGetHeight([root bounds])];
+    NSMutableDictionary* scan = objc_getAssociatedObject(vc, &nfbChatRowScanKey);
+    if (!scan) {
+        scan = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(vc, &nfbChatRowScanKey, scan,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if ([[scan objectForKey:@"done"] isEqualToString:scanSig]) return;
+    int attempts = [[scan objectForKey:scanSig] intValue];
+    if (attempts >= 8) return;
+    [scan setObject:@(attempts + 1) forKey:scanSig];
     NSMutableArray* pending = [NSMutableArray arrayWithObject:root];
-    NSUInteger budget = 1500;
+    NSUInteger budget = 800;
     while ([pending count] && budget > 0) {
         UIView* view = [pending lastObject];
         [pending removeLastObject];
@@ -1021,34 +1065,34 @@ static void NFBFitOverflowingRows(UIViewController* vc) {
         NSString* cls = NSStringFromClass([view class]);
         if ([cls containsString:@"Carousel"] ||
             [cls containsString:@"TabBar"]) continue;
+        if (objc_getAssociatedObject(view, &nfbChatRowFixedKey)) continue;
         if (!CGAffineTransformIsIdentity([view transform]) ||
             !CGAffineTransformIsIdentity([[view superview] transform]))
             continue;
         CGRect frame = [view convertRect:[view bounds] toView:root];
         CGFloat width = CGRectGetWidth(frame);
         CGFloat height = CGRectGetHeight(frame);
-        if (height < 20 || height > 180) continue;
-        BOOL chatRow = height >= 50 && width > visibleWidth - 36 &&
-            fabs(CGRectGetMidX(frame) - CGRectGetMidX(visible)) < 48 &&
-            NFBIsChatActionRow(view);
-        BOOL overflow = width > visibleWidth + 2 &&
-            width <= visibleWidth + 160 &&
-            (CGRectGetMinX(frame) < CGRectGetMinX(visible) - 2 ||
-             CGRectGetMaxX(frame) > CGRectGetMaxX(visible) + 2);
-        if (!chatRow && !overflow) continue;
+        if (height < 50 || height > 180) continue;
+        if (width <= visibleWidth - 36) continue;
+        if (fabs(CGRectGetMidX(frame) - CGRectGetMidX(visible)) >= 64 &&
+            fabs(CGRectGetMidX(frame) - boundsWidth / 2) >= 64) continue;
+        if (!NFBIsChatActionRow(view)) continue;
         if (NFBIsProfileHeaderChrome(view)) continue;
-        // Fila del chat: dentro de la zona Duo con sus márgenes (16).
-        // Resto: encajada exactamente a la zona Duo. Sin escalar: la
-        // pila reparte el espacio entre los círculos.
-        CGFloat targetX = chatRow ? CGRectGetMinX(visible) + 16
-                                  : CGRectGetMinX(visible);
-        CGFloat targetW = chatRow ? visibleWidth - 32 : visibleWidth;
-        CGRect newFrame = [view frame];
-        newFrame.origin.x += targetX - CGRectGetMinX(frame);
-        newFrame.size.width = targetW;
-        if (fabs(newFrame.origin.x - [view frame].origin.x) > 1 ||
-            fabs(newFrame.size.width - [view frame].size.width) > 1)
-            [view setFrame:newFrame];
+        // Encajar dentro de la zona Duo con márgenes de 16, escala
+        // uniforme y centrada. Transform una sola vez: no dispara
+        // layout y AutoLayout no lo deshace en el siguiente pase.
+        CGFloat targetW = visibleWidth - 32;
+        CGFloat scale = targetW / width;
+        if (scale > 1) scale = 1;
+        if (scale < 0.6) continue; // demasiado pequeña: no es esta fila
+        CGFloat dx = CGRectGetMidX(visible) - CGRectGetMidX(frame);
+        CGAffineTransform t = CGAffineTransformMakeScale(scale, scale);
+        t.tx = dx;
+        objc_setAssociatedObject(view, &nfbChatRowFixedKey, @YES,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [view setTransform:t];
+        [scan setObject:scanSig forKey:@"done"];
+        return;
     }
 }
 
@@ -1174,7 +1218,7 @@ static void NFBFixProfileAvatarOverlap(UIViewController* vc) {
     %orig;
     NFBApplyDuoInsets((UIViewController*)self);
     NFBConstrainPresentedToDuoZone((UIViewController*)self);
-    NFBFitOverflowingRows((UIViewController*)self);
+    NFBFitChatActionRow((UIViewController*)self);
     NFBFixProfileAvatarOverlap((UIViewController*)self);
 }
 %end
