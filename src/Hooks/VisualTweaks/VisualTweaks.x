@@ -2,8 +2,6 @@
 #import "VisualTweaks.h"
 #import "../../Core/BHTSettings.h"
 #import "../../Core/BHTBundle.h"
-
-#import <objc/message.h>
 #import <objc/runtime.h>
 #include <math.h>
 #import "../../Headers/T1Headers.h"
@@ -125,6 +123,8 @@ static void NFBPromptTargets(long long sid, long long bl, long long br, long lon
 // así no se le suben los seguidores a otra cuenta del selector.
 static char NFBFollowersOriginalKey;
 static char NFBFollowersRewrittenKey;
+static char NFBFollowersOriginalAttrKey;
+static char NFBFollowersOriginalModelKey;
 static BOOL nfbRewritingFollowers = NO;
 
 static NSString* NFBOwnUsername(void) {
@@ -410,6 +410,19 @@ static BOOL nfbInBadge = NO;
 %hook UILabel
 - (void)setText:(NSString*)text {
     UILabel* label = (UILabel*)self;
+    if (!nfbRewritingFollowers && [text length] &&
+        ![BHTSettings boolForKey:@"visual_followers_enabled"]) {
+        NSString* rewritten = objc_getAssociatedObject(label,
+            &NFBFollowersRewrittenKey);
+        NSString* original = objc_getAssociatedObject(label,
+            &NFBFollowersOriginalKey);
+        if ([original length] && [text isEqualToString:rewritten]) {
+            nfbRewritingFollowers = YES;
+            %orig(original);
+            nfbRewritingFollowers = NO;
+            return;
+        }
+    }
     if (!nfbRewritingFollowers && [text length]) {
         NSString* source = NFBFollowersSourceText(label, text);
         long long shown = NFBVisualFollowersShown(label, source);
@@ -444,6 +457,19 @@ static BOOL nfbInBadge = NO;
 }
 - (void)setAttributedText:(NSAttributedString*)text {
     UILabel* label = (UILabel*)self;
+    if (!nfbRewritingFollowers && text && [[text string] length] &&
+        ![BHTSettings boolForKey:@"visual_followers_enabled"]) {
+        NSString* rewritten = objc_getAssociatedObject(label,
+            &NFBFollowersRewrittenKey);
+        NSAttributedString* originalAttr = objc_getAssociatedObject(label,
+            &NFBFollowersOriginalAttrKey);
+        if (originalAttr && [[text string] isEqualToString:rewritten]) {
+            nfbRewritingFollowers = YES;
+            %orig(originalAttr);
+            nfbRewritingFollowers = NO;
+            return;
+        }
+    }
     if (!nfbRewritingFollowers && text && [[text string] length]) {
         NSString* source = NFBFollowersSourceText(label, [text string]);
         long long shown = NFBVisualFollowersShown(label, source);
@@ -452,6 +478,8 @@ static BOOL nfbInBadge = NO;
                 NFBReplaceFollowersNumber(text, shown);
             if (![[rewritten string] isEqualToString:[text string]]) {
                 NFBRememberFollowersRewrite(label, source, [rewritten string]);
+                objc_setAssociatedObject(label, &NFBFollowersOriginalAttrKey,
+                    text, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 nfbRewritingFollowers = YES;
                 %orig(rewritten);
                 nfbRewritingFollowers = NO;
@@ -475,6 +503,23 @@ static BOOL nfbInBadge = NO;
 - (void)setTextModel:(id)model {
     UIView* view = (UIView*)self;
     if (!nfbRewritingFollowers && model &&
+        ![BHTSettings boolForKey:@"visual_followers_enabled"]) {
+        id originalModel = objc_getAssociatedObject(view,
+            &NFBFollowersOriginalModelKey);
+        NSString* rewritten = objc_getAssociatedObject(view,
+            &NFBFollowersRewrittenKey);
+        id attr0 = [model respondsToSelector:@selector(attributedString)]
+            ? ((id (*)(id, SEL))objc_msgSend)(model, @selector(attributedString))
+            : nil;
+        if (originalModel && [attr0 isKindOfClass:[NSAttributedString class]] &&
+            [[(NSAttributedString*)attr0 string] isEqualToString:rewritten]) {
+            nfbRewritingFollowers = YES;
+            %orig(originalModel);
+            nfbRewritingFollowers = NO;
+            return;
+        }
+    }
+    if (!nfbRewritingFollowers && model &&
         [model respondsToSelector:@selector(attributedString)]) {
         id attr = ((id (*)(id, SEL))objc_msgSend)(model,
             @selector(attributedString));
@@ -495,6 +540,9 @@ static BOOL nfbInBadge = NO;
                               initWithAttributedString:[rewritten mutableCopy]]
                         : nil;
                     if (newModel) {
+                        objc_setAssociatedObject(view,
+                            &NFBFollowersOriginalModelKey, model,
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                         nfbRewritingFollowers = YES;
                         %orig(newModel);
                         nfbRewritingFollowers = NO;
@@ -526,13 +574,17 @@ static BOOL nfbInBadge = NO;
         alertControllerWithTitle:@"Seguidores visuales"
         message:@"Solo visual y solo en tu cuenta. Subirán poco a poco durante el día."
         preferredStyle:UIAlertControllerStyleAlert];
+    long long curBase = [BHTSettings integerForKey:@"visual_followers_base"];
+    long long curPerDay = [BHTSettings integerForKey:@"visual_followers_per_day"];
     [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
         [tf setPlaceholder:@"Número base (vacío = los reales)"];
         [tf setKeyboardType:UIKeyboardTypeNumberPad];
+        if (curBase > 0) [tf setText:[@(curBase) stringValue]];
     }];
     [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
         [tf setPlaceholder:@"Subida al día (ej. 1600)"];
         [tf setKeyboardType:UIKeyboardTypeNumberPad];
+        if (curPerDay > 0) [tf setText:[@(curPerDay) stringValue]];
     }];
     [a addAction:[UIAlertAction actionWithTitle:@"Guardar"
         style:UIAlertActionStyleDefault handler:^(UIAlertAction* _) {
@@ -543,7 +595,8 @@ static BOOL nfbInBadge = NO;
                    forKey:@"visual_followers_base"];
             [d setInteger:[[perDayField text] longLongValue]
                    forKey:@"visual_followers_per_day"];
-            [d setObject:[NSDate date] forKey:@"visual_followers_start"];
+            if (![d objectForKey:@"visual_followers_start"])
+                [d setObject:[NSDate date] forKey:@"visual_followers_start"];
             [d setBool:YES forKey:@"visual_followers_enabled"];
         }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancelar"
@@ -577,6 +630,34 @@ static BOOL nfbInBadge = NO;
 }
 
 
+%new
+- (void)showLowerTopButtonsPrompt:(id)sender {
+    UIAlertController* a = [UIAlertController
+        alertControllerWithTitle:@"Altura botones superiores"
+        message:@"Cuánto bajan atrás, ajustes y tu foto (0 a 64). 28 por defecto. Se aplica al momento si el interruptor está activado."
+        preferredStyle:UIAlertControllerStyleAlert];
+    NSInteger cur = [BHTSettings integerForKey:@"lower_top_buttons_offset"];
+    [a addTextFieldWithConfigurationHandler:^(UITextField* tf) {
+        [tf setPlaceholder:@"28"];
+        [tf setKeyboardType:UIKeyboardTypeNumberPad];
+        if (cur > 0) [tf setText:[@(cur) stringValue]];
+    }];
+    [a addAction:[UIAlertAction actionWithTitle:@"Guardar"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction* _) {
+            NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
+            UITextField* f = [[a textFields] objectAtIndex:0];
+            NSInteger v = [[f text] integerValue];
+            if (v < 0) v = 0;
+            if (v > 64) v = 64;
+            [d setInteger:v forKey:@"lower_top_buttons_offset"];
+            [d setBool:YES forKey:@"lower_top_buttons_enabled"];
+            [d synchronize];
+        }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancelar"
+        style:UIAlertActionStyleCancel handler:nil]];
+    UIViewController* vc = (UIViewController*)self;
+    [vc presentViewController:a animated:YES completion:nil];
+}
 %new
 - (void)exportVisualBackup:(id)sender {
     NSString* json = [NFBVisualTweaks exportBackupJSON];
@@ -660,15 +741,32 @@ static BOOL nfbInBadge = NO;
 // otro. No se mueven frames sueltos (eso cerraba la app con el parche).
 // Apagado por defecto en Laboratorio; si deja hueco o tapa contenido, se
 // apaga y vuelve a su sitio.
+static BOOL nfbSettingNavTransform = NO;
 %hook UINavigationBar
 - (void)layoutSubviews {
     %orig;
     UINavigationBar* bar = (UINavigationBar*)self;
-    if ([BHTSettings boolForKey:@"lower_top_buttons_enabled"]) {
-        [bar setTransform:CGAffineTransformMakeTranslation(0, 14)];
-    } else {
-        [bar setTransform:CGAffineTransformIdentity];
+    CGFloat offset = [NFBVisualTweaks lowerTopButtonsOffset];
+    CGAffineTransform want = offset > 0
+        ? CGAffineTransformMakeTranslation(0, offset)
+        : CGAffineTransformIdentity;
+    if (!CGAffineTransformEqualToTransform([bar transform], want)) {
+        nfbSettingNavTransform = YES;
+        [bar setTransform:want];
+        nfbSettingNavTransform = NO;
     }
+}
+- (void)setTransform:(CGAffineTransform)transform {
+    CGFloat offset = [NFBVisualTweaks lowerTopButtonsOffset];
+    // X recoloca su barra y borraba el desplazamiento: si lo pone a cero
+    // con el ajuste activado, se reaplica. Animaciones con otros valores
+    // se respetan tal cual.
+    if (!nfbSettingNavTransform && offset > 0 &&
+        CGAffineTransformIsIdentity(transform)) {
+        %orig(CGAffineTransformMakeTranslation(0, offset));
+        return;
+    }
+    %orig;
 }
 %end
 
@@ -680,37 +778,123 @@ static BOOL nfbInBadge = NO;
 }
 %end
 
-// MARK: - Proporción Duo segura (reintento)
-// Antes: franjas negras PINTADAS ENCIMA (bringSubviewToFront en cada layout)
-// + insets sin tope en cualquier VC raíz, también ajustes presentados:
-// tapaba barra/ajustes y obligaba a reinstalar.
-// Ahora: sin ninguna vista encima, solo additionalSafeAreaInsets en el VC
-// raíz de la ventana, con tope, apagado por defecto, y salida segura:
-// triple toque con tres dedos apaga el ajuste y quita los insets al momento.
+// MARK: - Proporción Duo + franja negra derecha + bajar botones
+// Antes solo additionalSafeAreaInsets en la raíz: el banner de perfil
+// (full-bleed, ignora safe area) se veía hasta arriba, la franja negra
+// derecha a veces no aparecía y la tab bar se montaba sobre los posts.
+// Ahora, además de los insets:
+//  - franjas negras arriba/abajo DEBAJO de la barra de navegación/tab bar
+//    (nunca encima de botones: se insertan bajo su vista y se trae la
+//    barra al frente de su contenedor), que tapan el banner que se sale;
+//  - franja negra derecha bajo la tab bar vertical, siempre que la barra
+//    vertical esté activa y la tab bar sea vertical de verdad;
+//  - bajar botones también suma inset superior (la cabecera de X no es
+//    UINavigationBar en todas las pantallas, por eso no bajaban).
+// Salida segura: triple toque con tres dedos apaga Duo sin reinstalar.
 static BOOL nfbDuoEscapeInstalled = NO;
-static void NFBApplyDuoInsets(UIViewController* vc) {
-    if (!vc || [vc presentedViewController] == vc) return;
+static NSString* nfbLastInsetSignature = nil;
+
+static UIView* NFBFindViewByClassName(UIView* root, NSString* name, int* budget) {
+    if (!root || *budget <= 0) return nil;
+    (*budget)--;
+    if ([NSStringFromClass([root class]) isEqualToString:name]) return root;
+    for (UIView* sub in [root subviews]) {
+        UIView* found = NFBFindViewByClassName(sub, name, budget);
+        if (found) return found;
+    }
+    return nil;
+}
+// Franja negra bajo `bar` (o en la raíz si no hay barra), sin tocar botones.
+static void NFBEnsureStrip(UIView* rootView, UIView* bar, CGRect windowRect,
+                           NSInteger tag, BOOL show) {
+    UIView* host = bar ? [bar superview] : rootView;
+    if (!host) return;
+    UIView* strip = [host viewWithTag:tag];
+    if (!show || CGRectIsEmpty(windowRect)) {
+        [strip removeFromSuperview];
+        return;
+    }
+    if (!strip) {
+        strip = [[UIView alloc] initWithFrame:CGRectZero];
+        [strip setTag:tag];
+        [strip setBackgroundColor:[UIColor blackColor]];
+        [strip setUserInteractionEnabled:NO];
+        [strip setAutoresizingMask:UIViewAutoresizingNone];
+    }
+    CGRect frame = [host convertRect:windowRect fromView:nil];
+    if (!CGRectEqualToRect([strip frame], frame)) [strip setFrame:frame];
+    if (bar) {
+        [host insertSubview:strip belowSubview:bar];
+        [host bringSubviewToFront:bar]; // botones siempre encima de la franja
+    } else if ([strip superview] != host) {
+        [host addSubview:strip];
+    }
+}
+static void NFBApplyDuoInsets(UIViewController* vc, BOOL force) {
+    if (!vc) return;
     UIWindow* win = [[vc view] window];
-    if (!win || [win rootViewController] != vc) return; // solo raíz, no ajustes
+    if (!win || [win rootViewController] != vc) return; // solo raíz
     CGSize size = [[vc view] bounds].size;
     if (size.width <= 0 || size.height <= size.width) return; // solo vertical
-    BOOL on = [BHTSettings boolForKey:@"duo_aspect_enabled"];
-    CGFloat topInset = 0, bottomInset = 0;
-    if (on) {
+    BOOL duo = [BHTSettings boolForKey:@"duo_aspect_enabled"];
+    BOOL rail = [BHTSettings boolForKey:@"vertical_tab_rail"];
+    CGFloat lower = [NFBVisualTweaks lowerTopButtonsOffset];
+    NSString* signature = [NSString stringWithFormat:@"%.0fx%.0f-%d-%d-%.0f",
+        size.width, size.height, duo, rail, lower];
+    if (!force && [signature isEqualToString:nfbLastInsetSignature]) return;
+    nfbLastInsetSignature = [signature copy];
+
+    CGFloat topInset = lower, bottomInset = 0;
+    if (duo) {
         CGFloat wanted = size.width * 1.42;
         CGFloat total = MIN(MAX(0, size.height - wanted), 144);
         // No centrado: contenido más hacia abajo, accesible con una mano.
-        // 78% de la franja arriba, 22% abajo; topes para no tapar barra/ajustes.
-        topInset = MIN(total * 0.78, 104);
+        topInset += MIN(total * 0.78, 104);
         bottomInset = MIN(total * 0.22, 40);
     }
     UIEdgeInsets cur = [vc additionalSafeAreaInsets];
-    if (fabs(cur.top - topInset) > 1 || fabs(cur.bottom - bottomInset) > 1) {
+    if (fabs(cur.top - topInset) > 1 || fabs(cur.bottom - bottomInset) > 1 ||
+        fabs(cur.right) > 1) {
         cur.top = topInset;
         cur.bottom = bottomInset;
+        cur.right = 0; // la franja derecha es visual, no estrecha el contenido
         [vc setAdditionalSafeAreaInsets:cur];
     }
-    if (on && !nfbDuoEscapeInstalled) {
+
+    int budget = 600;
+    UIView* tabBar = NFBFindViewByClassName([vc view],
+        @"_TtC11XNavigation10TabBarView", &budget);
+    budget = 600;
+    UIView* navBar = NFBFindViewByClassName([vc view],
+        @"UINavigationBar", &budget);
+    CGRect winBounds = [win bounds];
+    CGFloat duoTop = duo ? (topInset - lower) : 0;
+    // Arriba: tapa el banner full-bleed; bajo la nav bar, botones visibles.
+    NFBEnsureStrip([vc view], navBar,
+        CGRectMake(0, 0, winBounds.size.width, duoTop), 987650, duo && duoTop > 0);
+    // Abajo: bajo la tab bar.
+    NFBEnsureStrip([vc view], tabBar,
+        CGRectMake(0, winBounds.size.height - bottomInset,
+                   winBounds.size.width, bottomInset),
+        987651, duo && bottomInset > 0);
+    // Derecha: franja negra de la barra vertical. Solo si la tab bar es
+    // vertical de verdad y está a la derecha; si X la deja horizontal,
+    // no se pinta nada encima del contenido.
+    BOOL verticalTabBar = NO;
+    CGFloat stripWidth = 76;
+    if (tabBar) {
+        CGRect f = [tabBar convertRect:[tabBar bounds] toView:nil];
+        verticalTabBar = f.size.height > f.size.width * 1.5 &&
+                         CGRectGetMidX(f) > winBounds.size.width / 2;
+        if (verticalTabBar)
+            stripWidth = MAX(f.size.width + 28, 72);
+    }
+    NFBEnsureStrip([vc view], tabBar,
+        CGRectMake(winBounds.size.width - stripWidth, 0,
+                   stripWidth, winBounds.size.height),
+        987652, rail && verticalTabBar);
+
+    if (duo && !nfbDuoEscapeInstalled) {
         nfbDuoEscapeInstalled = YES;
         UITapGestureRecognizer* escape = [[UITapGestureRecognizer alloc]
             initWithTarget:[NFBVisualTweaks class]
@@ -724,6 +908,91 @@ static void NFBApplyDuoInsets(UIViewController* vc) {
 %hook UIViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    NFBApplyDuoInsets((UIViewController*)self);
+    NFBApplyDuoInsets((UIViewController*)self, NO);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    UIViewController* vc = (UIViewController*)self;
+    UIWindow* win = [[vc view] window];
+    if (win && [win rootViewController] == vc)
+        NFBApplyDuoInsets(vc, YES);
 }
 %end
+
+// La tab bar vertical puede aparecer/recolocarse sin que cambie el tamaño:
+// al hacer layout, si la franja derecha falta, se fuerza un refresco.
+%hook _TtC11XNavigation10TabBarView
+- (void)layoutSubviews {
+    %orig;
+    UIView* bar = (UIView*)self;
+    if (![bar window] ||
+        ![BHTSettings boolForKey:@"vertical_tab_rail"]) return;
+    UIView* host = [bar superview];
+    if (host && ![host viewWithTag:987652]) {
+        UIViewController* root = [[bar window] rootViewController];
+        if (root) NFBApplyDuoInsets(root, YES);
+    } else if (host) {
+        [host bringSubviewToFront:bar];
+    }
+}
+%end
+
+// MARK: - Refresco al instante al activar/desactivar en Laboratorio
+static void NFBRefreshTree(UIView* view, int* budget) {
+    if (!view || *budget <= 0) return;
+    (*budget)--;
+    if ([view isKindOfClass:[UILabel class]]) {
+        UILabel* label = (UILabel*)view;
+        if (objc_getAssociatedObject(label, &NFBFollowersOriginalKey) &&
+            [[label text] length] && !nfbRewritingFollowers)
+            [label setText:[label text]]; // restaura o reescribe según ajuste
+    } else if ([NSStringFromClass([view class])
+                   isEqualToString:@"TFNAttributedTextView"] &&
+               objc_getAssociatedObject(view, &NFBFollowersOriginalModelKey) &&
+               !nfbRewritingFollowers &&
+               [view respondsToSelector:@selector(textModel)]) {
+        id model = ((id (*)(id, SEL))objc_msgSend)(view, @selector(textModel));
+        if (model) [view performSelector:@selector(setTextModel:)
+                              withObject:model];
+    }
+    if ([view isKindOfClass:[UITableView class]] ||
+        [view isKindOfClass:[UICollectionView class]]) {
+        UIScrollView* scroll = (UIScrollView*)view;
+        CGPoint offset = [scroll contentOffset];
+        [(id)scroll reloadData];
+        [scroll setContentOffset:offset animated:NO];
+    }
+    if ([view isKindOfClass:[UINavigationBar class]])
+        [view setNeedsLayout];
+    for (UIView* sub in [[view subviews] copy])
+        NFBRefreshTree(sub, budget);
+}
+static void NFBDefaultsChanged(NSNotification* note) {
+    (void)note;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSInteger changed = [NFBVisualTweaks syncToggleStates];
+        for (UIScene* scene in
+             [[UIApplication sharedApplication] connectedScenes]) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow* win in [(UIWindowScene*)scene windows]) {
+                UIViewController* root = [win rootViewController];
+                if (root) NFBApplyDuoInsets(root, NO);
+                if (changed) {
+                    int budget = 4000;
+                    NFBRefreshTree(win, &budget);
+                }
+            }
+        }
+    });
+}
+%ctor {
+    %init;
+    [NFBVisualTweaks syncToggleStates];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSUserDefaultsDidChangeNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification* note) {
+                    NFBDefaultsChanged(note);
+                }];
+}

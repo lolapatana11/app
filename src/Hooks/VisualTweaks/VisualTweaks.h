@@ -26,6 +26,8 @@
 + (NSArray*)fakeNotificationLines;
 // Copia de seguridad JSON de seguidores/me gusta/RT/comentarios ficticios.
 + (void)duoEscapeTapped:(id)sender;
++ (NSInteger)syncToggleStates; // bit1 seguidores, bit2 mg/RT/comentarios
++ (CGFloat)lowerTopButtonsOffset;
 + (NSString*)exportBackupJSON;
 + (BOOL)importBackupJSON:(NSString*)json;
 @end

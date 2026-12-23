@@ -5,6 +5,8 @@
 
 static NSString* const kFollowersStart = @"visual_followers_start";
 static NSString* const kPostTargets = @"visual_post_targets";
+static NSString* const kFollowersPausedAt = @"visual_followers_paused_at";
+static NSString* const kPostsPausedAt = @"visual_posts_paused_at";
 
 @implementation NFBVisualTweaks
 
@@ -56,6 +58,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
 + (long long)visualCountForStatusID:(long long)statusID
                                 kind:(NSString*)kind
                            realCount:(long long)realCount {
+    if (![BHTSettings boolForKey:@"visual_post_growth_enabled"]) return -1;
     NSDictionary* all = [[NSUserDefaults standardUserDefaults]
         dictionaryForKey:kPostTargets];
     NSDictionary* e = [all objectForKey:[@(statusID) stringValue]];
@@ -92,6 +95,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
                           baseRetweets:(long long)baseRetweets
                          baseComments:(long long)baseComments {
     if (statusID == 0) return;
+    if (![BHTSettings boolForKey:@"visual_post_growth_enabled"]) return;
     if (![BHTSettings boolForKey:@"visual_random_post_enabled"]) return;
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSMutableDictionary* all = [[d dictionaryForKey:kPostTargets] mutableCopy]
@@ -153,6 +157,8 @@ static NSString* const kPostTargets = @"visual_post_targets";
                     @"👤 +%lld seguidores visuales", gained]];
         }
     }
+    if (![BHTSettings boolForKey:@"visual_post_growth_enabled"])
+        return [lines copy];
     NSDictionary* all = [[NSUserDefaults standardUserDefaults]
         dictionaryForKey:kPostTargets];
     NSArray* kinds = @[@"likes", @"retweets", @"comments"];
@@ -182,11 +188,12 @@ static NSString* const kPostTargets = @"visual_post_targets";
 + (NSString*)exportBackupJSON {
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSMutableDictionary* out = [NSMutableDictionary dictionary];
-    [out setObject:@3 forKey:@"version"];
+    [out setObject:@4 forKey:@"version"];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
-        @"vertical_tab_rail",@"lower_top_buttons_enabled"];
+        @"vertical_tab_rail",@"lower_top_buttons_enabled",
+        @"lower_top_buttons_offset",@"duo_aspect_enabled"];
     for (NSString* k in keys) {
         id v = [d objectForKey:k];
         if (v) [out setObject:v forKey:k];
@@ -208,9 +215,10 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSDictionary* in = (NSDictionary*)obj;
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
-        @"vertical_tab_rail",@"lower_top_buttons_enabled"];
+        @"vertical_tab_rail",@"lower_top_buttons_enabled",
+        @"lower_top_buttons_offset",@"duo_aspect_enabled"];
     for (NSString* k in keys) {
         id v = [in objectForKey:k];
         if (v && v != [NSNull null]) [d setObject:v forKey:k];
@@ -226,6 +234,72 @@ static NSString* const kPostTargets = @"visual_post_targets";
 }
 
 
+// Desactivar = originales al instante y reloj en pausa; reactivar =
+// sigue exactamente como estaba (se desplaza el inicio el tiempo pausado).
++ (NSInteger)syncToggleStates {
+    static BOOL lastFollowers = NO, lastPosts = NO, initialized = NO;
+    static BOOL syncing = NO;
+    if (syncing) return 0;
+    BOOL followers = [BHTSettings boolForKey:@"visual_followers_enabled"];
+    BOOL posts = [BHTSettings boolForKey:@"visual_post_growth_enabled"];
+    NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
+    double now = [[NSDate date] timeIntervalSince1970];
+    NSInteger changed = 0;
+    syncing = YES;
+    // Seguidores
+    NSNumber* fPaused = [d objectForKey:kFollowersPausedAt];
+    if (!followers && ![fPaused isKindOfClass:[NSNumber class]] &&
+        [d objectForKey:kFollowersStart]) {
+        [d setObject:@(now) forKey:kFollowersPausedAt];
+    } else if (followers && [fPaused isKindOfClass:[NSNumber class]]) {
+        NSDate* start = [d objectForKey:kFollowersStart];
+        if ([start isKindOfClass:[NSDate class]])
+            [d setObject:[start dateByAddingTimeInterval:now - [fPaused doubleValue]]
+                  forKey:kFollowersStart];
+        [d removeObjectForKey:kFollowersPausedAt];
+    }
+    // Mg/RT/comentarios
+    NSNumber* pPaused = [d objectForKey:kPostsPausedAt];
+    NSDictionary* targets = [d dictionaryForKey:kPostTargets];
+    if (!posts && ![pPaused isKindOfClass:[NSNumber class]] && [targets count]) {
+        [d setObject:@(now) forKey:kPostsPausedAt];
+    } else if (posts && [pPaused isKindOfClass:[NSNumber class]]) {
+        double shift = now - [pPaused doubleValue];
+        if (shift > 0 && [targets count]) {
+            NSMutableDictionary* all = [targets mutableCopy];
+            for (NSString* sid in [all allKeys]) {
+                NSDictionary* e = [all objectForKey:sid];
+                if (![e isKindOfClass:[NSDictionary class]]) continue;
+                NSMutableDictionary* entry = [e mutableCopy];
+                NSNumber* start = [entry objectForKey:@"start"];
+                if ([start isKindOfClass:[NSNumber class]])
+                    [entry setObject:@([start doubleValue] + shift) forKey:@"start"];
+                [all setObject:entry forKey:sid];
+            }
+            [d setObject:all forKey:kPostTargets];
+        }
+        [d removeObjectForKey:kPostsPausedAt];
+    }
+    [d synchronize];
+    syncing = NO;
+    if (initialized) {
+        if (followers != lastFollowers) changed |= 1;
+        if (posts != lastPosts) changed |= 2;
+    }
+    initialized = YES;
+    lastFollowers = followers;
+    lastPosts = posts;
+    return changed;
+}
+
++ (CGFloat)lowerTopButtonsOffset {
+    if (![BHTSettings boolForKey:@"lower_top_buttons_enabled"]) return 0;
+    NSInteger offset = [BHTSettings integerForKey:@"lower_top_buttons_offset"];
+    if (offset <= 0) offset = 28; // antes 14 y no se notaba
+    if (offset > 64) offset = 64;
+    return (CGFloat)offset;
+}
+
 + (void)duoEscapeTapped:(id)sender {
     // Salida segura: apaga proporción Duo sin entrar en ajustes ni reinstalar.
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
@@ -237,7 +311,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
             UIViewController* root = [w rootViewController];
             if (root) {
                 UIEdgeInsets cur = [root additionalSafeAreaInsets];
-                cur.top = 0; cur.bottom = 0;
+                cur.top = 0; cur.bottom = 0; cur.right = 0;
                 [root setAdditionalSafeAreaInsets:cur];
                 [[root view] setNeedsLayout];
             }
