@@ -950,21 +950,65 @@ static void NFBApplyDuoInsets(UIViewController* vc) {
         [win addGestureRecognizer:escape];
     }
 }
-// Pantallas que no se adaptan al hueco de la franja (p. ej. info de un
-// chat: fila Perfil/Llamar/Video/Más): la fila se maqueta a ancho
-// completo, centrada en el contenedor estrechado por la franja, y se
-// corta por izquierda Y derecha. Solo se encaja una vista si desborda
-// por los dos lados a la vez, es una fila baja y sin transform: se le
-// da el ancho visible y se alinea a la izquierda. Nada de escalar ni
-// mover botones/foto/banner (guardias de perfil incluidas) y sin
-// tocar la raíz, donde la píldora vive.
+// Pantallas a pantalla completa que no respetan la zona Duo (p. ej. info
+// de un chat): el VC presentado puede ocupar todo el ancho y su fila
+// Perfil/Llamar/Video/Más se maqueta para pantalla completa, cortándose
+// por ambos lados dentro de la zona Duo. El arreglo anterior comparaba
+// contra bounds (ancho completo), así que nunca se disparaba: la fila
+// desborda la zona Duo (safe area), no la pantalla. Ahora se compara
+// contra safeAreaLayoutGuide.layoutFrame, que es la zona Duo real.
+// Además, un modal fullscreen sin inset derecho de franja recibe el
+// mismo inset que la raíz, para que toda la pantalla viva en la zona
+// Duo. Si ya lo tiene (la tarjeta del chat ya se adaptaba), no se toca:
+// nada de doble estrechamiento. Sin tocar raíz/píldora/botones.
+static void NFBConstrainPresentedToDuoZone(UIViewController* vc) {
+    if (![BHTSettings boolForKey:@"vertical_tab_rail"]) return;
+    UIView* root = [vc view];
+    UIWindow* win = [root window];
+    if (!win || [win rootViewController] == vc) return;
+    if (![vc presentingViewController]) return; // solo modales
+    UIModalPresentationStyle style = [vc modalPresentationStyle];
+    if (style != UIModalPresentationFullScreen &&
+        style != UIModalPresentationOverFullScreen) return;
+    CGFloat strip = [[[win rootViewController] view] safeAreaInsets].right;
+    if (strip <= 20) return;
+    if ([root safeAreaInsets].right >= strip - 4) return; // ya en zona Duo
+    UIEdgeInsets cur = [vc additionalSafeAreaInsets];
+    if (fabs(cur.right - strip) > 1) {
+        cur.right = strip;
+        [vc setAdditionalSafeAreaInsets:cur];
+    }
+}
+static BOOL NFBIsChatActionRow(UIView* view) {
+    // Pre-chequeo barato: fila de 4 acciones, no una celda del timeline.
+    NSUInteger subs = [[view subviews] count];
+    if (subs < 3 || subs > 8) return NO;
+    NSString* tree = [NFBTreeText(view) lowercaseString];
+    int hits = 0;
+    if ([tree containsString:@"perfil"] || [tree containsString:@"profile"]) hits++;
+    if ([tree containsString:@"llamar"] || [tree containsString:@"call"]) hits++;
+    if ([tree containsString:@"video"] || [tree containsString:@"vídeo"]) hits++;
+    if ([tree containsString:@"más"] || [tree containsString:@"more"]) hits++;
+    return hits >= 3;
+}
 static void NFBFitOverflowingRows(UIViewController* vc) {
     if (![BHTSettings boolForKey:@"vertical_tab_rail"]) return;
     UIView* root = [vc view];
     UIWindow* win = [root window];
     if (!win || [win rootViewController] == vc) return;
-    CGFloat visibleWidth = CGRectGetWidth([root bounds]);
+    // Solo pantallas de chat/mensajes o modales: no recorrer el timeline
+    // en cada layout (eso sí podría dar tirones).
+    NSString* vcCls = NSStringFromClass([vc class]);
+    if (![vc presentingViewController] &&
+        ![vcCls containsString:@"Message"] &&
+        ![vcCls containsString:@"Chat"] &&
+        ![vcCls containsString:@"Conversation"] &&
+        ![vcCls containsString:@"DirectMessage"]) return;
+    CGRect visible = [[root safeAreaLayoutGuide] layoutFrame];
+    CGFloat visibleWidth = CGRectGetWidth(visible);
     if (visibleWidth <= 0) return;
+    // Solo si hay franja: la zona visible es más estrecha que la pantalla.
+    if (visibleWidth >= CGRectGetWidth([root bounds]) - 20) return;
     NSMutableArray* pending = [NSMutableArray arrayWithObject:root];
     NSUInteger budget = 1500;
     while ([pending count] && budget > 0) {
@@ -973,6 +1017,10 @@ static void NFBFitOverflowingRows(UIViewController* vc) {
         budget--;
         [pending addObjectsFromArray:[view subviews]];
         if (view == root || ![view superview]) continue;
+        if ([view isKindOfClass:[UIScrollView class]]) continue;
+        NSString* cls = NSStringFromClass([view class]);
+        if ([cls containsString:@"Carousel"] ||
+            [cls containsString:@"TabBar"]) continue;
         if (!CGAffineTransformIsIdentity([view transform]) ||
             !CGAffineTransformIsIdentity([[view superview] transform]))
             continue;
@@ -980,25 +1028,154 @@ static void NFBFitOverflowingRows(UIViewController* vc) {
         CGFloat width = CGRectGetWidth(frame);
         CGFloat height = CGRectGetHeight(frame);
         if (height < 20 || height > 180) continue;
-        if (width <= visibleWidth + 4 || width > visibleWidth + 160)
-            continue;
-        if (CGRectGetMinX(frame) >= -4 ||
-            CGRectGetMaxX(frame) <= visibleWidth + 4)
-            continue; // solo si se corta por ambos lados
+        BOOL chatRow = height >= 50 && width > visibleWidth - 36 &&
+            fabs(CGRectGetMidX(frame) - CGRectGetMidX(visible)) < 48 &&
+            NFBIsChatActionRow(view);
+        BOOL overflow = width > visibleWidth + 2 &&
+            width <= visibleWidth + 160 &&
+            (CGRectGetMinX(frame) < CGRectGetMinX(visible) - 2 ||
+             CGRectGetMaxX(frame) > CGRectGetMaxX(visible) + 2);
+        if (!chatRow && !overflow) continue;
         if (NFBIsProfileHeaderChrome(view)) continue;
+        // Fila del chat: dentro de la zona Duo con sus márgenes (16).
+        // Resto: encajada exactamente a la zona Duo. Sin escalar: la
+        // pila reparte el espacio entre los círculos.
+        CGFloat targetX = chatRow ? CGRectGetMinX(visible) + 16
+                                  : CGRectGetMinX(visible);
+        CGFloat targetW = chatRow ? visibleWidth - 32 : visibleWidth;
         CGRect newFrame = [view frame];
-        newFrame.origin.x -= CGRectGetMinX(frame);
-        newFrame.size.width = visibleWidth;
+        newFrame.origin.x += targetX - CGRectGetMinX(frame);
+        newFrame.size.width = targetW;
         if (fabs(newFrame.origin.x - [view frame].origin.x) > 1 ||
             fabs(newFrame.size.width - [view frame].size.width) > 1)
             [view setFrame:newFrame];
     }
 }
+
+// Foto grande de perfil solapando el banner, de verdad: quitar el inset
+// no bastó (en el vídeo la foto queda bajo el banner). Se localizan
+// banner y foto grande en la cabecera y, solo si el solape se ha perdido
+// (<12 pt), la foto sube lo justo para solapar ~un tercio, y su capa va
+// por encima de la del banner (zPosition, sin tocar jerarquía). Si el
+// solape natural ya es correcto, no se toca nada y se retira lo nuestro.
+// Anti-deriva como en los botones: base capturada una vez; si X anima el
+// transform (colapso de cabecera al hacer scroll), no se pelea.
+static char nfbAvatarOverlapShiftKey;
+static char nfbAvatarOverlapBaseKey;
+static void NFBFixProfileAvatarOverlap(UIViewController* vc) {
+    if (![BHTSettings boolForKey:@"vertical_tab_rail"]) return;
+    UIView* root = [vc view];
+    UIWindow* win = [root window];
+    if (!win || [win rootViewController] == vc) return;
+    // Solo pantallas de perfil: no recorrer cada layout de la app.
+    NSString* vcCls = NSStringFromClass([vc class]);
+    if (![vcCls containsString:@"Profile"] &&
+        ![vcCls containsString:@"User"] &&
+        ![vcCls containsString:@"Account"]) return;
+    CGRect visible = [[root safeAreaLayoutGuide] layoutFrame];
+    CGFloat visibleWidth = CGRectGetWidth(visible);
+    if (visibleWidth <= 0) return;
+    UIView* banner = nil;
+    CGRect bannerFrame = CGRectZero;
+    UIView* avatar = nil;
+    CGRect avatarFrame = CGRectZero;
+    NSMutableArray* pending = [NSMutableArray arrayWithObject:root];
+    NSUInteger budget = 2000;
+    while ([pending count] && budget > 0) {
+        UIView* view = [pending lastObject];
+        [pending removeLastObject];
+        budget--;
+        [pending addObjectsFromArray:[view subviews]];
+        if (view == root || [view isHidden] || [view alpha] < 0.05) continue;
+        CGRect frame = [view convertRect:[view bounds] toView:root];
+        CGFloat w = CGRectGetWidth(frame);
+        CGFloat h = CGRectGetHeight(frame);
+        NSString* cls = NSStringFromClass([view class]);
+        BOOL isBanner = [cls containsString:@"Banner"] ||
+            ([view isKindOfClass:[UIImageView class]] &&
+             w >= visibleWidth * 0.8 && h >= 70 && h <= 240 &&
+             CGRectGetMinY(frame) <= CGRectGetMinY(visible) + 90);
+        if (isBanner && w >= visibleWidth * 0.7 && h >= 60 && h <= 260 &&
+            (!banner || w > CGRectGetWidth(bannerFrame))) {
+            banner = view; bannerFrame = frame;
+            continue;
+        }
+        BOOL round = [[view layer] cornerRadius] >= w * 0.38;
+        BOOL avatarCls = [cls containsString:@"Avatar"] ||
+            [cls containsString:@"ProfileImage"];
+        if (w >= 64 && w <= 140 && h >= 64 && h <= 140 &&
+            fabs(w - h) <= 8 && (round || avatarCls) &&
+            CGRectGetMinX(frame) < CGRectGetMinX(visible) + visibleWidth * 0.45 &&
+            (!avatar || w > CGRectGetWidth(avatarFrame))) {
+            avatar = view; avatarFrame = frame;
+        }
+    }
+    if (!banner || !avatar || avatar == banner) return;
+    // La foto debe estar junto al borde inferior del banner; si está en
+    // otra zona (cabecera colapsada, otra pantalla), no es esta foto.
+    CGFloat bannerBottom = CGRectGetMaxY(bannerFrame);
+    NSNumber* shiftValue = objc_getAssociatedObject(
+        avatar, &nfbAvatarOverlapShiftKey);
+    CGFloat appliedShift = shiftValue ? [shiftValue doubleValue] : 0;
+    CGFloat naturalTop = CGRectGetMinY(avatarFrame) + appliedShift;
+    if (naturalTop < bannerBottom - 80 || naturalTop > bannerBottom + 48)
+        return;
+    CGFloat overlap = bannerBottom - naturalTop;
+    CGFloat desiredOverlap = MIN(32.0, CGRectGetHeight(avatarFrame) * 0.36);
+    CGFloat shift = 0;
+    if (overlap < 12)
+        shift = MIN(MAX(naturalTop - (bannerBottom - desiredOverlap), 0), 56);
+    NSValue* baseValue = objc_getAssociatedObject(
+        avatar, &nfbAvatarOverlapBaseKey);
+    CGAffineTransform current = [avatar transform];
+    if (!baseValue) {
+        if (shift == 0) {
+            // Solape natural correcto: solo asegurar que va por encima.
+            if ([[avatar layer] zPosition] <= [[banner layer] zPosition])
+                [[avatar layer] setZPosition:[[banner layer] zPosition] + 1];
+            return;
+        }
+        objc_setAssociatedObject(avatar, &nfbAvatarOverlapBaseKey,
+            [NSValue valueWithCGAffineTransform:current],
+            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(avatar, &nfbAvatarOverlapShiftKey,
+            @(shift), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        CGAffineTransform moved = current;
+        moved.ty -= shift;
+        [avatar setTransform:moved];
+    } else {
+        CGAffineTransform base = [baseValue CGAffineTransformValue];
+        CGAffineTransform expected = base;
+        expected.ty -= appliedShift;
+        if (!NFBTransformClose(current, expected) &&
+            !NFBTransformClose(current, base))
+            return; // X está animando la cabecera: no pelear
+        if (shift == 0) {
+            if (NFBTransformClose(current, expected))
+                [avatar setTransform:base];
+            objc_setAssociatedObject(avatar, &nfbAvatarOverlapShiftKey, nil,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(avatar, &nfbAvatarOverlapBaseKey, nil,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        } else if (fabs(shift - appliedShift) > 1 ||
+                   !NFBTransformClose(current, expected)) {
+            CGAffineTransform moved = base;
+            moved.ty -= shift;
+            objc_setAssociatedObject(avatar, &nfbAvatarOverlapShiftKey,
+                @(shift), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [avatar setTransform:moved];
+        }
+    }
+    if ([[avatar layer] zPosition] <= [[banner layer] zPosition])
+        [[avatar layer] setZPosition:[[banner layer] zPosition] + 1];
+}
 %hook UIViewController
 - (void)viewDidLayoutSubviews {
     %orig;
     NFBApplyDuoInsets((UIViewController*)self);
+    NFBConstrainPresentedToDuoZone((UIViewController*)self);
     NFBFitOverflowingRows((UIViewController*)self);
+    NFBFixProfileAvatarOverlap((UIViewController*)self);
 }
 %end
 
