@@ -2,6 +2,8 @@
 #import "VisualTweaks.h"
 #import "../../Core/BHTSettings.h"
 #import "../../Core/BHTBundle.h"
+
+#import <objc/message.h>
 #import <objc/runtime.h>
 #include <math.h>
 #import "../../Headers/T1Headers.h"
