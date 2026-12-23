@@ -706,24 +706,44 @@ static BOOL nfbInBadge = NO;
 }
 %end
 
-// MARK: - Botones superiores de la franja derecha
+// MARK: - Franja derecha estilo Duo original
 // El additionalSafeAreaInsets de la raíz baja el contenido, pero X pinta
 // atrás, filtros, foto de perfil, ajustes, Grok, etc. como chrome flotante
 // en la franja derecha y ese chrome ignora el inset: por eso no bajaban.
-// Aquí se desplaza SOLO ese chrome con un transform vertical. No se toca
-// la jerarquía, no se fuerza layout, no hay observador de defaults ni
-// recarga de tablas (eso era v3/v4 y congelaba la app). Cada contenedor
-// de cristal de la franja se mueve el mismo offset, así todos bajan en
-// bloque manteniendo su separación, sin pisarse. El botón de publicar y
-// la píldora de pestañas quedan fuera por su posición inferior.
+// Aquí se desplaza SOLO ese chrome con un transform. No se toca la
+// jerarquía, no se fuerza layout, no hay observador de defaults ni recarga
+// de tablas (eso era v3/v4 y congelaba la app).
+//
+// Proporciones como el Duo original (comparando capturas): en el iPhone
+// normal la píldora y los botones van pegados al borde derecho y la foto
+// de perfil queda metida en la barra superior. En el original hay más
+// aire: la franja derecha es más ancha, la píldora respira del borde y la
+// foto va en la franja, debajo de la barra superior. Por eso, con la
+// barra vertical activa: todo el chrome de la franja, el botón de
+// publicar y la píldora se mueven 12 pt a la izquierda (alineados entre
+// sí, sin pisarse), el contenido se estrecha 12 pt por la derecha y 6 por
+// la izquierda (ver NFBApplyDuoInsets), y la pila superior de la franja
+// baja 36 pt extra además de la altura elegida, así la foto de perfil
+// queda debajo de la barra superior y el resto de botones mantiene su
+// separación debajo de ella, sin solaparse.
 static char nfbTopButtonsAppliedOffsetKey;
 static char nfbTopButtonsBaseTransformKey;
+static const CGFloat NFBDuoStripLeftShift = -12;
+static const CGFloat NFBDuoStripTopExtra = 36;
 
-static BOOL NFBIsRightStripTopChrome(UIView* target, CGFloat appliedOffset) {
+static CGSize NFBAppliedStripOffset(UIView* target) {
+    NSValue* value = objc_getAssociatedObject(
+        target, &nfbTopButtonsAppliedOffsetKey);
+    return value ? [value CGSizeValue] : CGSizeZero;
+}
+
+static BOOL NFBIsRightStripTopChrome(UIView* target, CGSize applied) {
     UIWindow* win = [target window];
     if (!win) return NO;
     CGRect frame = [target convertRect:[target bounds] toView:win];
-    frame.origin.y -= appliedOffset; // posición natural, sin nuestro desplazamiento
+    // Posición natural, sin nuestro desplazamiento.
+    frame.origin.x -= applied.width;
+    frame.origin.y -= applied.height;
     CGFloat winWidth = CGRectGetWidth([win bounds]);
     CGFloat winHeight = CGRectGetHeight([win bounds]);
     if (winWidth <= 0 || winHeight <= winWidth) return NO; // solo vertical
@@ -734,6 +754,27 @@ static BOOL NFBIsRightStripTopChrome(UIView* target, CGFloat appliedOffset) {
     if (CGRectGetMidX(frame) < winWidth - 84) return NO;
     if (CGRectGetMinY(frame) < -20 || CGRectGetMinY(frame) > 460) return NO;
     if (CGRectGetMaxY(frame) > MIN(560.0, winHeight * 0.62)) return NO;
+    return YES;
+}
+
+// Botón de publicar: redondo, en la franja, justo encima de la píldora.
+// Se mueve a la izquierda lo mismo que ella para seguir alineado.
+static BOOL NFBIsRightStripComposeChrome(UIView* target, CGSize applied) {
+    UIWindow* win = [target window];
+    if (!win) return NO;
+    CGRect frame = [target convertRect:[target bounds] toView:win];
+    frame.origin.x -= applied.width;
+    frame.origin.y -= applied.height;
+    CGFloat winWidth = CGRectGetWidth([win bounds]);
+    CGFloat winHeight = CGRectGetHeight([win bounds]);
+    if (winWidth <= 0 || winHeight <= winWidth) return NO;
+    CGFloat width = CGRectGetWidth(frame);
+    CGFloat height = CGRectGetHeight(frame);
+    if (width < 44 || width > 84 || height < 44 || height > 84) return NO;
+    if (CGRectGetMinX(frame) < winWidth - 120) return NO;
+    if (CGRectGetMidX(frame) < winWidth - 80) return NO;
+    CGFloat midY = CGRectGetMidY(frame);
+    if (midY < winHeight * 0.48 || midY > winHeight * 0.80) return NO;
     return YES;
 }
 
@@ -749,42 +790,51 @@ static BOOL NFBHasNavigationResponder(UIView* view) {
 
 // Objetivo a mover: el contenedor de cristal si es el chrome de la franja;
 // si el contenedor es ancho (p. ej. agrupa buscador), el propio control.
-static UIView* NFBRightStripTargetForView(UIView* view) {
+static UIView* NFBRightStripTargetForView(UIView* view, BOOL* isCompose) {
+    if (isCompose) *isCompose = NO;
     Class containerClass = NSClassFromString(@"XDSGlassContainer");
     UIView* control = nil;
     for (UIView* ancestor = view; ancestor; ancestor = [ancestor superview]) {
         if (!control && [ancestor isKindOfClass:[UIControl class]])
             control = ancestor;
         if (containerClass && [ancestor isKindOfClass:containerClass]) {
-            NSNumber* applied = objc_getAssociatedObject(
-                ancestor, &nfbTopButtonsAppliedOffsetKey);
-            if (NFBIsRightStripTopChrome(ancestor,
-                                         applied ? [applied doubleValue] : 0))
+            CGSize applied = NFBAppliedStripOffset(ancestor);
+            if (NFBIsRightStripTopChrome(ancestor, applied))
                 return ancestor;
+            if (NFBIsRightStripComposeChrome(ancestor, applied)) {
+                if (isCompose) *isCompose = YES;
+                return ancestor;
+            }
             break;
         }
     }
     if (control) {
-        NSNumber* applied = objc_getAssociatedObject(
-            control, &nfbTopButtonsAppliedOffsetKey);
-        if (NFBIsRightStripTopChrome(control,
-                                     applied ? [applied doubleValue] : 0) &&
+        CGSize applied = NFBAppliedStripOffset(control);
+        BOOL top = NFBIsRightStripTopChrome(control, applied);
+        BOOL compose = !top && NFBIsRightStripComposeChrome(control, applied);
+        if ((top || compose) &&
             (NFBHasNavigationResponder(control) || containerClass == nil ||
-             [view isKindOfClass:[UIControl class]]))
+             [view isKindOfClass:[UIControl class]])) {
+            if (isCompose) *isCompose = compose;
             return control;
+        }
     }
     return nil;
 }
 
-static void NFBRestoreRightStripTopChrome(UIView* target) {
-    NSNumber* appliedNumber = objc_getAssociatedObject(
+static void NFBRestoreStripOffset(UIView* target) {
+    NSValue* appliedValue = objc_getAssociatedObject(
         target, &nfbTopButtonsAppliedOffsetKey);
-    if (!appliedNumber) return;
+    if (!appliedValue) return;
+    CGSize applied = [appliedValue CGSizeValue];
     NSValue* baseValue = objc_getAssociatedObject(
         target, &nfbTopButtonsBaseTransformKey);
     CGAffineTransform base = baseValue
         ? [baseValue CGAffineTransformValue] : [target transform];
-    if (!baseValue) base.ty -= [appliedNumber doubleValue];
+    if (!baseValue) {
+        base.tx -= applied.width;
+        base.ty -= applied.height;
+    }
     [target setTransform:base];
     objc_setAssociatedObject(target, &nfbTopButtonsAppliedOffsetKey, nil,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -792,26 +842,20 @@ static void NFBRestoreRightStripTopChrome(UIView* target) {
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void NFBMoveRightStripTopChrome(UIView* view) {
-    if (!view || ![view window]) return;
-    UIView* target = NFBRightStripTargetForView(view);
-    if (!target) {
-        // Vista reutilizada fuera de la franja superior: sin desplazamiento.
-        NFBRestoreRightStripTopChrome(view);
-        return;
-    }
-    CGFloat offset = [BHTSettings boolForKey:@"vertical_tab_rail"]
-        ? [NFBVisualTweaks lowerTopButtonsOffset] : 0;
-    NSNumber* appliedNumber = objc_getAssociatedObject(
+// Aplica el desplazamiento respetando el transform que ponga X
+// (animaciones, ocultar la barra): si X lo cambia, esa es la nueva base.
+static void NFBApplyStripOffset(UIView* target, CGSize offset) {
+    NSValue* appliedValue = objc_getAssociatedObject(
         target, &nfbTopButtonsAppliedOffsetKey);
-    CGFloat applied = appliedNumber ? [appliedNumber doubleValue] : 0;
-    if (!appliedNumber && offset == 0) return;
+    CGSize applied = appliedValue ? [appliedValue CGSizeValue] : CGSizeZero;
+    if (!appliedValue && CGSizeEqualToSize(offset, CGSizeZero)) return;
     NSValue* baseValue = objc_getAssociatedObject(
         target, &nfbTopButtonsBaseTransformKey);
     CGAffineTransform base = baseValue
         ? [baseValue CGAffineTransformValue] : [target transform];
     CGAffineTransform expected = base;
-    expected.ty += applied;
+    expected.tx += applied.width;
+    expected.ty += applied.height;
     CGAffineTransform current = [target transform];
     if (fabs(current.a - expected.a) > 0.001 ||
         fabs(current.b - expected.b) > 0.001 ||
@@ -819,11 +863,11 @@ static void NFBMoveRightStripTopChrome(UIView* view) {
         fabs(current.d - expected.d) > 0.001 ||
         fabs(current.tx - expected.tx) > 0.5 ||
         fabs(current.ty - expected.ty) > 0.5) {
-        // X cambió el transform (animación/ocultar): se respeta como base.
         base = current;
-        base.ty -= applied;
+        base.tx -= applied.width;
+        base.ty -= applied.height;
     }
-    if (offset == 0) {
+    if (CGSizeEqualToSize(offset, CGSizeZero)) {
         [target setTransform:base];
         objc_setAssociatedObject(target, &nfbTopButtonsAppliedOffsetKey, nil,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -832,17 +876,61 @@ static void NFBMoveRightStripTopChrome(UIView* view) {
         return;
     }
     CGAffineTransform moved = base;
-    moved.ty += offset;
+    moved.tx += offset.width;
+    moved.ty += offset.height;
     objc_setAssociatedObject(target, &nfbTopButtonsBaseTransformKey,
         [NSValue valueWithCGAffineTransform:base],
         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(target, &nfbTopButtonsAppliedOffsetKey,
-        @(offset), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [NSValue valueWithCGSize:offset],
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (fabs(current.ty - moved.ty) > 0.5 ||
         fabs(current.tx - moved.tx) > 0.5 ||
         fabs(current.a - moved.a) > 0.001 ||
         fabs(current.d - moved.d) > 0.001)
         [target setTransform:moved];
+}
+
+static void NFBMoveRightStripTopChrome(UIView* view) {
+    if (!view || ![view window]) return;
+    BOOL isCompose = NO;
+    UIView* target = NFBRightStripTargetForView(view, &isCompose);
+    if (!target) {
+        // Vista reutilizada fuera de la franja: sin desplazamiento.
+        NFBRestoreStripOffset(view);
+        return;
+    }
+    CGSize offset = CGSizeZero;
+    if ([BHTSettings boolForKey:@"vertical_tab_rail"]) {
+        offset.width = NFBDuoStripLeftShift;
+        offset.height = isCompose ? 0
+            : [NFBVisualTweaks lowerTopButtonsOffset] + NFBDuoStripTopExtra;
+    }
+    NFBApplyStripOffset(target, offset);
+}
+
+// Píldora de pestañas vertical: menos pegada al borde, como en el Duo.
+static void NFBMoveTabPill(UIView* view) {
+    if (!view || ![view window]) return;
+    UIWindow* win = [view window];
+    CGSize applied = NFBAppliedStripOffset(view);
+    CGRect frame = [view convertRect:[view bounds] toView:win];
+    frame.origin.x -= applied.width;
+    frame.origin.y -= applied.height;
+    CGFloat winWidth = CGRectGetWidth([win bounds]);
+    CGFloat winHeight = CGRectGetHeight([win bounds]);
+    BOOL verticalPill = winHeight > winWidth &&
+        CGRectGetWidth(frame) >= 44 && CGRectGetWidth(frame) <= 96 &&
+        CGRectGetHeight(frame) > 180 &&
+        CGRectGetMinX(frame) >= winWidth - 120 &&
+        CGRectGetMidY(frame) > winHeight * 0.45;
+    if (!verticalPill) {
+        NFBRestoreStripOffset(view);
+        return;
+    }
+    CGSize offset = [BHTSettings boolForKey:@"vertical_tab_rail"]
+        ? CGSizeMake(NFBDuoStripLeftShift, 0) : CGSizeZero;
+    NFBApplyStripOffset(view, offset);
 }
 
 // Solo al cambiar tamaño/Duo/altura (firma de NFBApplyDuoInsets): recoloca
@@ -854,13 +942,16 @@ static void NFBMoveAllRightStripTopChrome(UIWindow* win) {
     Class barButtonClass = NSClassFromString(@"TFNBarButtonItemButton");
     Class avatarClass = NSClassFromString(@"TFNAvatarImageView");
     Class tuiAvatarClass = NSClassFromString(@"TUIAvatarImageView");
+    Class tabBarClass = NSClassFromString(@"_TtC11XNavigation10TabBarView");
     NSMutableArray* pending = [NSMutableArray arrayWithObject:win];
     NSUInteger budget = 3000;
     while ([pending count] && budget > 0) {
         UIView* view = [pending lastObject];
         [pending removeLastObject];
         budget--;
-        if ((containerClass && [view isKindOfClass:containerClass]) ||
+        if (tabBarClass && [view isKindOfClass:tabBarClass])
+            NFBMoveTabPill(view);
+        else if ((containerClass && [view isKindOfClass:containerClass]) ||
             (buttonClass && [view isKindOfClass:buttonClass]) ||
             (barButtonClass && [view isKindOfClass:barButtonClass]) ||
             (avatarClass && [view isKindOfClass:avatarClass]) ||
@@ -886,9 +977,10 @@ static void NFBApplyDuoInsets(UIViewController* vc) {
     CGSize size = [[vc view] bounds].size;
     if (size.width <= 0 || size.height <= size.width) return; // solo vertical
     BOOL duo = [BHTSettings boolForKey:@"duo_aspect_enabled"];
+    BOOL rail = [BHTSettings boolForKey:@"vertical_tab_rail"];
     CGFloat lower = [NFBVisualTweaks lowerTopButtonsOffset];
-    NSString* signature = [NSString stringWithFormat:@"%.0fx%.0f-%d-%.0f",
-        size.width, size.height, duo, lower];
+    NSString* signature = [NSString stringWithFormat:@"%.0fx%.0f-%d-%d-%.0f",
+        size.width, size.height, duo, rail, lower];
     if ([signature isEqualToString:nfbLastInsetSignature]) return;
     nfbLastInsetSignature = [signature copy];
     CGFloat topInset = lower, bottomInset = 0;
@@ -898,12 +990,18 @@ static void NFBApplyDuoInsets(UIViewController* vc) {
         topInset += MIN(total * 0.78, 104);
         bottomInset = MIN(total * 0.22, 40);
     }
+    // Con la barra vertical, el contenido respira como en el Duo original:
+    // 6 pt más por la izquierda y 12 por la derecha, que ensanchan la
+    // franja donde van la píldora y los botones (desplazados lo mismo).
+    CGFloat leftInset = rail ? 6 : 0;
+    CGFloat rightInset = rail ? 12 : 0;
     UIEdgeInsets cur = [vc additionalSafeAreaInsets];
     if (fabs(cur.top - topInset) > 1 || fabs(cur.bottom - bottomInset) > 1 ||
-        fabs(cur.right) > 1) {
+        fabs(cur.left - leftInset) > 1 || fabs(cur.right - rightInset) > 1) {
         cur.top = topInset;
         cur.bottom = bottomInset;
-        cur.right = 0;
+        cur.left = leftInset;
+        cur.right = rightInset;
         [vc setAdditionalSafeAreaInsets:cur];
     }
     NFBMoveAllRightStripTopChrome(win);
@@ -979,6 +1077,17 @@ static void NFBApplyDuoInsets(UIViewController* vc) {
 - (void)didMoveToWindow {
     %orig;
     NFBMoveRightStripTopChrome((UIView*)self);
+}
+%end
+
+%hook _TtC11XNavigation10TabBarView
+- (void)layoutSubviews {
+    %orig;
+    NFBMoveTabPill((UIView*)self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    NFBMoveTabPill((UIView*)self);
 }
 %end
 

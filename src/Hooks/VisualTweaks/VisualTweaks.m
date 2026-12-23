@@ -187,7 +187,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSMutableDictionary* out = [NSMutableDictionary dictionary];
     [out setObject:@3 forKey:@"version"];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
         @"duo_aspect_enabled"];
@@ -212,7 +212,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSDictionary* in = (NSDictionary*)obj;
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
         @"duo_aspect_enabled"];
@@ -251,8 +251,14 @@ static NSString* const kPostTargets = @"visual_post_targets";
         for (UIWindow* w in [(UIWindowScene*)scene windows]) {
             UIViewController* root = [w rootViewController];
             if (root) {
+                // Solo se quita la proporción Duo; la franja vertical y la
+                // altura de botones elegida se quedan como estaban.
+                BOOL rail = [BHTSettings boolForKey:@"vertical_tab_rail"];
                 UIEdgeInsets cur = [root additionalSafeAreaInsets];
-                cur.top = 0; cur.bottom = 0; cur.right = 0;
+                cur.top = [self lowerTopButtonsOffset];
+                cur.bottom = 0;
+                cur.left = rail ? 6 : 0;
+                cur.right = rail ? 12 : 0;
                 [root setAdditionalSafeAreaInsets:cur];
                 [[root view] setNeedsLayout];
             }
