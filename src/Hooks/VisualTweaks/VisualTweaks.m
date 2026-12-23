@@ -1,5 +1,4 @@
 // VisualTweaks.m — implementación (sin compilar/probar en iPhone real)
-#import<objc/message.h>
 #import "VisualTweaks.h"
 #import "../../Core/BHTSettings.h"
 #include <math.h>
@@ -188,7 +187,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSMutableDictionary* out = [NSMutableDictionary dictionary];
     [out setObject:@3 forKey:@"version"];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
         @"duo_aspect_enabled"];
@@ -213,7 +212,7 @@ static NSString* const kPostTargets = @"visual_post_targets";
     NSDictionary* in = (NSDictionary*)obj;
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     NSArray* keys = @[@"visual_followers_enabled",@"visual_followers_base",
-        @"visual_followers_per_day",@"visual_post_growth_enabled",@"visual_random_post_enabled",@"visual_fake_notifications_enabled",
+        @"visual_followers_per_day",@"visual_post_growth_enabled","visual_random_post_enabled","visual_fake_notifications_enabled",
         @"visual_verified_enabled",@"visual_verified_username",
         @"vertical_tab_rail",@"lower_top_buttons_enabled",
         @"duo_aspect_enabled"];
@@ -234,8 +233,10 @@ static NSString* const kPostTargets = @"visual_post_targets";
 
 + (CGFloat)lowerTopButtonsOffset {
     if (![BHTSettings boolForKey:@"lower_top_buttons_enabled"]) return 0;
-    NSInteger offset = [BHTSettings integerForKey:@"lower_top_buttons_offset"];
-    if (offset <= 0) offset = 14; // valor v2 si no eliges otro
+    id stored = [[NSUserDefaults standardUserDefaults]
+        objectForKey:@"lower_top_buttons_offset"];
+    NSInteger offset = stored ? [stored integerValue] : 14; // 14 si no eliges; 0 elegido se respeta
+    if (offset < 0) offset = 0;
     if (offset > 64) offset = 64;
     return (CGFloat)offset;
 }
