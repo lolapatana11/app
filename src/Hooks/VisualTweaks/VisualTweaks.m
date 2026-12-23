@@ -225,4 +225,24 @@ static NSString* const kPostTargets = @"visual_post_targets";
     return YES;
 }
 
+
++ (void)duoEscapeTapped:(id)sender {
+    // Salida segura: apaga proporción Duo sin entrar en ajustes ni reinstalar.
+    NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
+    [d setBool:NO forKey:@"duo_aspect_enabled"];
+    [d synchronize];
+    for (UIScene* scene in [[UIApplication sharedApplication] connectedScenes]) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow* w in [(UIWindowScene*)scene windows]) {
+            UIViewController* root = [w rootViewController];
+            if (root) {
+                UIEdgeInsets cur = [root additionalSafeAreaInsets];
+                cur.top = 0; cur.bottom = 0;
+                [root setAdditionalSafeAreaInsets:cur];
+                [[root view] setNeedsLayout];
+            }
+        }
+    }
+}
+
 @end

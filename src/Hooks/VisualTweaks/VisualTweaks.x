@@ -677,3 +677,51 @@ static BOOL nfbInBadge = NO;
     return %orig;
 }
 %end
+
+// MARK: - Proporción Duo segura (reintento)
+// Antes: franjas negras PINTADAS ENCIMA (bringSubviewToFront en cada layout)
+// + insets sin tope en cualquier VC raíz, también ajustes presentados:
+// tapaba barra/ajustes y obligaba a reinstalar.
+// Ahora: sin ninguna vista encima, solo additionalSafeAreaInsets en el VC
+// raíz de la ventana, con tope, apagado por defecto, y salida segura:
+// triple toque con tres dedos apaga el ajuste y quita los insets al momento.
+static BOOL nfbDuoEscapeInstalled = NO;
+static void NFBApplyDuoInsets(UIViewController* vc) {
+    if (!vc || [vc presentedViewController] == vc) return;
+    UIWindow* win = [[vc view] window];
+    if (!win || [win rootViewController] != vc) return; // solo raíz, no ajustes
+    CGSize size = [[vc view] bounds].size;
+    if (size.width <= 0 || size.height <= size.width) return; // solo vertical
+    BOOL on = [BHTSettings boolForKey:@"duo_aspect_enabled"];
+    CGFloat topInset = 0, bottomInset = 0;
+    if (on) {
+        CGFloat wanted = size.width * 1.42;
+        CGFloat total = MIN(MAX(0, size.height - wanted), 144);
+        // No centrado: contenido más hacia abajo, accesible con una mano.
+        // 78% de la franja arriba, 22% abajo; topes para no tapar barra/ajustes.
+        topInset = MIN(total * 0.78, 104);
+        bottomInset = MIN(total * 0.22, 40);
+    }
+    UIEdgeInsets cur = [vc additionalSafeAreaInsets];
+    if (fabs(cur.top - topInset) > 1 || fabs(cur.bottom - bottomInset) > 1) {
+        cur.top = topInset;
+        cur.bottom = bottomInset;
+        [vc setAdditionalSafeAreaInsets:cur];
+    }
+    if (on && !nfbDuoEscapeInstalled) {
+        nfbDuoEscapeInstalled = YES;
+        UITapGestureRecognizer* escape = [[UITapGestureRecognizer alloc]
+            initWithTarget:[NFBVisualTweaks class]
+                    action:@selector(duoEscapeTapped:)];
+        [escape setNumberOfTouchesRequired:3];
+        [escape setNumberOfTapsRequired:3];
+        [escape setCancelsTouchesInView:NO];
+        [win addGestureRecognizer:escape];
+    }
+}
+%hook UIViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    NFBApplyDuoInsets((UIViewController*)self);
+}
+%end
