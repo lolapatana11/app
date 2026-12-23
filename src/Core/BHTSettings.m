@@ -520,13 +520,21 @@ static NSDictionary<NSString*, NSDictionary*>* BHTSettingsPages(void) {
                     @{@"key": @"visual_post_growth_enabled",
                       @"default": @YES,
                       @"type": @"toggle"},
-                    @{@"key": @"duo_aspect_enabled",
-                      @"default": @NO,
-                      @"type": @"toggle",
-                      @"requiresRestart": @YES},
-                    @{@"key": @"duo_statusbar_enabled",
+                    @{@"key": @"lower_top_buttons_enabled",
                       @"default": @NO,
                       @"type": @"toggle"},
+                    @{
+                        @"type": @"compactButton",
+                        @"key": @"visual_backup_export",
+                        @"titleKey": @"VISUAL_BACKUP_EXPORT_TITLE",
+                        @"action": @"exportVisualBackup:"
+                    },
+                    @{
+                        @"type": @"compactButton",
+                        @"key": @"visual_backup_import",
+                        @"titleKey": @"VISUAL_BACKUP_IMPORT_TITLE",
+                        @"action": @"importVisualBackup:"
+                    },
                     @{@"key": @"visual_verified_enabled",
                       @"default": @NO,
                       @"type": @"toggle"},
